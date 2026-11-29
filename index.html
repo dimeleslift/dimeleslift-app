@@ -1095,6 +1095,7 @@ function vInicio(u){
   const cat = S.tipCat || "todos"; const favs = tipFavs(u); const hoy = tipDelDia();
   const lista = cat === "todos" ? TIPS : cat === "guardados" ? TIPS.filter(t => favs.includes(t.id)) : TIPS.filter(t => t.cat === cat);
   return `<h2 class="nv-hola">${star5(NV_COL[0])}Hola, ${esc(nvNombre(u) || "")}</h2>
+  ${typeof plAnamCard === "function" ? plAnamCard(u) : ""}
   <div class="card tp-go"><div><b>${esc(gx("¿Listo/a para entrenar?", u))}</b><span class="small muted">Tu sesión de hoy te espera en Entrenar.</span></div>
     <button class="btn tp-cta" data-act="tab" data-v="entrenar">Ir a entrenar</button></div>
   ${tipCard(hoy, u)}
@@ -1200,6 +1201,7 @@ function vEquipo(){
       <div class="chips"><span class="chip">${esc(a.disciplina||"—")}</span>${p?.perfil ? `<span class="chip ${p.perfil==="competidor"?"pk":"ok"}">${PERFILES[p.perfil].label}</span>` : ""}${p?.nivel ? `<span class="chip">${esc(p.nivel)}</span>` : ""}${pagoChip}</div>
       <div class="row"><label class="f" style="flex:1;min-width:170px">Correo<input type="email" value="${esc(a.correo)}" data-change="contacto" data-k="correo" data-id="${esc(id)}"></label><label class="f" style="min-width:130px">WhatsApp<input type="tel" value="${esc(a.telefono)}" data-change="contacto" data-k="telefono" data-id="${esc(id)}"></label><label class="f">Pagado hasta<input type="date" value="${esc(pago)}" data-change="pago" data-id="${esc(id)}"></label></div>
       ${pasosPend(id, a)}
+      ${typeof plFichaHtml === "function" ? plFichaHtml(id, a) : ""}
     </div>`;
     return `<div class="card">
       <div class="row between"><h3>${esc(a.nombre||"Sin nombre")}</h3>${pagoChip}</div>
@@ -1216,6 +1218,7 @@ function vEquipo(){
       </div>
       <div class="small muted">Último registro: ${fmtDate(last)} · Total e1RM: ${tot ? fmtKg(tot)+" kg" : "—"}${gl ? ` · GL ${fmt1(gl)}` : ""}</div>
       ${fichaHtml(id, a)}
+      ${typeof plFichaHtml === "function" ? plFichaHtml(id, a) : ""}
       <div class="row between">
         <label class="f">Pagado hasta<input type="date" value="${esc(pago)}" data-change="pago" data-id="${esc(id)}"></label>
         <label class="f" style="flex:1;min-width:170px">Correo<input type="email" value="${esc(a.correo || S.emails[id] || "")}" data-change="contacto" data-k="correo" data-id="${esc(id)}" placeholder="alumno@correo.com"></label>
@@ -2142,7 +2145,7 @@ function vEjercicios(){
 /* ----- Alumno: Entrenar ----- */
 function vEntrenar(){
   const u = viewUid(); const p = S.prog[u];
-  if(!p?.bloques?.length) return `<div class="card"><h2>Tu programa está en camino</h2><p class="muted">Cuando tu coach publique tu primer bloque aparecerá aquí.</p></div>`;
+  if(!p?.bloques?.length) return (typeof plCabecera === "function" ? plCabecera(u) : "") + `<div class="card"><h2>Tu programa está en camino</h2><p class="muted">Cuando tu coach publique tu primer bloque aparecerá aquí.</p></div>`;
   if(!S.av || S.av.uid !== u){ S.av = {...initSel(p,null), uid:u}; const b0 = p.bloques[S.av.b]; const done = new Set(entries(u).filter(e => e.b===b0.id && e.w===S.av.w).map(e => e.d)); const nd = (b0.semanas[S.av.w]?.dias||[]).findIndex((d,i) => !done.has(i)); S.av.d = nd < 0 ? 0 : nd; }
   else S.av = {...initSel(p,S.av), uid:u};
   if(S.av.w > relW(p.bloques[S.av.b]) - 1){ S.av.w = relW(p.bloques[S.av.b]) - 1; S.av.d = 0; }
@@ -2154,7 +2157,7 @@ function vEntrenar(){
   const weekSel = relW(b) > 1 || p.bloques.length > 1 ? `<details class="small muted"><summary style="cursor:pointer">Ver bloques y semanas</summary><div style="margin-top:8px">${pickerSel(p, sel, "av")}</div></details>` : "";
   const ci = compInfo(p);
   const avisoPrueba = u === PRUEBA_ID ? `<div class="banner pk"><span><b>Modo prueba.</b> Al tocar «Listo» en el resumen, la sesión vuelve a empezar. La semana 1 queda como historial.</span><button class="btn sm" data-act="pruebaRepetir">Empezar de nuevo</button></div>` : "";
-  const head = avisoPrueba + `<div class="row between"><div><h2>${esc(b.nombre)}</h2><div class="small muted">Semana ${sel.w+1} de ${b.semanas.length}${b.semanas[sel.w]?.micro ? " · "+esc(b.semanas[sel.w].micro) : ""}${day?.nombre ? " · "+esc(day.nombre) : ""}</div></div>${ci && ci.semanas >= 0 ? `<span class="chip pk">${esc(ci.nombre||"Competencia")} · faltan ${ci.semanas} sem</span>` : ""}</div>
+  const head = avisoPrueba + (typeof plCabecera === "function" ? plCabecera(u) : "") + `<div class="row between"><div><h2>${esc(b.nombre)}</h2><div class="small muted">Semana ${sel.w+1} de ${b.semanas.length}${b.semanas[sel.w]?.micro ? " · "+esc(b.semanas[sel.w].micro) : ""}${day?.nombre ? " · "+esc(day.nombre) : ""}</div></div>${ci && ci.semanas >= 0 ? `<span class="chip pk">${esc(ci.nombre||"Competencia")} · faltan ${ci.semanas} sem</span>` : ""}</div>
     ${relW(b) < b.semanas.length ? `<div class="small muted">${relW(b)+1 === b.semanas.length ? "La semana "+b.semanas.length+" la libera" : "Las semanas "+(relW(b)+1)+" a "+b.semanas.length+" las libera"} tu coach más adelante.</div>` : ""}`;
   const modoSel = `<div class="modesel" role="tablist" aria-label="Modo de entrenar"><button class="modeb" data-act="modo" data-v="guiado" aria-pressed="${getModo()==="guiado"}">Guiado</button><button class="modeb" data-act="modo" data-v="planilla" aria-pressed="${getModo()==="planilla"}">Planilla</button></div>`;
   if(S.avQ) return pagoBanner(p) + head + tabs + (nv(u) ? "" : cuestCard(u)) + testiCard(u, p) + calCard(u, p);
@@ -2198,7 +2201,7 @@ function vEntrenar(){
         <button class="exh" data-act="toggleEj" data-k="${esc(key)}" aria-expanded="${open}">
           <span class="ring" style="--p:${tot ? Math.round(nDone/tot*100) : 0}"><span>${nDone}/${tot}</span></span>
           <span style="flex:1;min-width:0">${letter ? `<span class="small" style="color:var(--pink);font-weight:800">${letter}${ri+1} · </span>` : ""}<h3 style="display:inline">${esc(ejName(r.ej))}</h3><div class="small muted">${esc(resumen)}${r.tempo ? " · Tempo "+esc(r.tempo) : ""}</div></span>
-          ${saved ? `<span class="chip ok">Guardado</span>` : ""}<span class="muted">${open ? "▴" : "▾"}</span>
+          ${saved ? (typeof plChip === "function" ? plChip(u, key, saved) : `<span class="chip ok">Guardado</span>`) : ""}<span class="muted">${open ? "▴" : "▾"}</span>
         </button>
         ${open ? `<div class="exb">
           ${r.nota ? `<div class="small" style="font-style:italic">${esc(r.nota)}</div>` : ""}
@@ -2252,10 +2255,12 @@ async function saveEntry(k, ej, silent){
     unidad: fila ? unidadDe(fila, plan[i] || plan[plan.length - 1]) : undefined
   })).filter(s => s.reps != null);
   const entradas = {...(S.reg[u]?.entradas||{})};
-  if(!sets.length){ if(silent){ delete entradas[k]; await write("registros/"+u, {...(S.reg[u]||{}), entradas}, null, {include: [["entradas", k]]}); render(); return; } if(!silent) toast("Registra al menos una serie con repeticiones.", true); render(); return; }
+  if(!sets.length){ if(silent){ delete entradas[k]; if(await write("registros/"+u, {...(S.reg[u]||{}), entradas}, null, {include: [["entradas", k]]}) && typeof plTrasGuardar === "function") plTrasGuardar(u, k); render(); return; } if(!silent) toast("Registra al menos una serie con repeticiones.", true); render(); return; }
   const nota = S.logDraft[k+"#nota"] ?? entradas[k]?.nota ?? "";
-  entradas[k] = {ej, b:bid, w:+w, d:+dd, fecha: entradas[k]?.fecha || TODAY, sets, nota, videos: entradas[k]?.videos || []};
-  if(await write("registros/"+u, {...(S.reg[u]||{}), entradas}, silent ? null : "Guardado.", {include: [["entradas", k, "sets"]]})){ render(); }
+  // Si el bloque viene de una planilla, queda «Guardado en la app» y luego se refleja en el Excel del alumno
+  const sync = typeof plMarca === "function" ? plMarca(u, k) : undefined;
+  entradas[k] = {ej, b:bid, w:+w, d:+dd, fecha: entradas[k]?.fecha || TODAY, sets, nota, videos: entradas[k]?.videos || [], ...(sync ? {sync} : {})};
+  if(await write("registros/"+u, {...(S.reg[u]||{}), entradas}, silent ? null : "Guardado.", {include: [["entradas", k, "sets"], ...(sync ? [["entradas", k, "sync"]] : [])]})){ if(sync) plTrasGuardar(u, k); render(); }
 }
 /* ----- Sumado: pago, cuestionario, testimonios, calendario, entrenador ----- */
 function pagoBanner(p){
@@ -3650,5 +3655,6 @@ function checkReady(){
   if(S.isOwner) c.use("mcp").then(m => { S.mcp = m; render(); }).catch(() => { S.mcp = null; });
 })();
 </script>
+<script src="planillas.js?v=1"></script>
 </body>
 </html>
