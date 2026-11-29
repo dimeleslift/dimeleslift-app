@@ -1139,6 +1139,30 @@ function alumnoPicker(extra=""){
   return `<div class="row between"><label class="f">Alumno<select data-change="cur">${list.map(([id,a]) => `<option value="${esc(id)}" ${id===S.cur?"selected":""}>${esc(a.nombre||"Sin nombre")}</option>`).join("")}</select></label>${extra}</div>`;
 }
 
+/* ----- Ficha del alumno (anamnesis) · la llena la coach desde Equipo ----- */
+const FICHA = [
+  ["Datos personales", [["nacimiento","Fecha de nacimiento","date"],["sexo","Sexo","sexo"],["peso","Peso (kg)","num"],["estatura","Estatura (cm)","num"],["ocupacion","Ocupación","text"],["emerg_nombre","Contacto de emergencia (nombre)","text"],["emerg_tel","Teléfono de emergencia","tel"]]],
+  ["Salud", [["patologias","Patologías actuales","area"],["patologias_pasadas","Patologías pasadas","area"],["cirugias","Intervenciones quirúrgicas","area"],["medicacion","Medicación o suplementos","area"],["lesiones","Lesiones o molestias al entrenar","area"],["examenes","Fecha de últimos exámenes","date"]]],
+  ["Historial deportivo", [["deporte_pasado","Deportes que practicó","area"],["experiencia","Experiencia con pesas","text"],["horas","Horas de deporte a la semana","text"]]],
+  ["Medidas", [["grasa","% graso","num"],["cintura","Cintura (cm)","num"],["cadera","Cadera (cm)","num"],["biceps","Bíceps (cm)","num"],["muslo","Muslo (cm)","num"]]],
+  ["Objetivos y disponibilidad", [["objetivos","Objetivos","area"],["dias","Días disponibles y equipamiento","area"],["obs","Observaciones de la coach","area"]]]
+];
+const FICHA_CLAVE = ["nacimiento","peso","estatura","patologias","medicacion","objetivos"];
+function fichaVal(a, k){ return k === "sexo" || k === "peso" ? (a[k] ?? "") : (a.ficha?.[k] ?? ""); }
+function edadDe(f){ if(!f) return null; const n = new Date(f+"T12:00"), h = new Date(TODAY+"T12:00"); let e = h.getFullYear() - n.getFullYear(); if(h.getMonth() < n.getMonth() || (h.getMonth() === n.getMonth() && h.getDate() < n.getDate())) e--; return e >= 0 && e < 120 ? e : null; }
+function fichaFaltan(a){ return FICHA_CLAVE.filter(k => { const v = fichaVal(a, k); return v === "" || v == null; }).length; }
+function fichaHtml(id, a){
+  const open = !!S.fichaOpen?.[id]; const falt = fichaFaltan(a); const ed = edadDe(a.ficha?.nacimiento);
+  const head = `<div class="row between" style="margin-top:6px"><button class="btn sm ${open ? "pri" : ""}" data-act="fichaToggle" data-id="${esc(id)}">${open ? "Cerrar ficha" : "Ficha del alumno"}</button><span class="small muted">${ed != null ? ed+" años · " : ""}${falt ? falt+" dato"+(falt===1?"":"s")+" clave por completar" : "Ficha completa"}</span></div>`;
+  if(!open) return head;
+  const campo = ([k, lbl, t]) => { const v = fichaVal(a, k); const at = `data-change="ficha" data-k="${k}" data-id="${esc(id)}"`;
+    if(t === "area") return `<label class="f" style="flex:1 1 100%">${lbl}<textarea rows="2" ${at}>${esc(v)}</textarea></label>`;
+    if(t === "sexo") return `<label class="f">${lbl}<select ${at}><option value="">—</option><option value="F" ${v==="F"?"selected":""}>Mujer</option><option value="M" ${v==="M"?"selected":""}>Hombre</option></select></label>`;
+    const ty = t === "num" ? `type="text" inputmode="decimal"` : `type="${t}"`;
+    return `<label class="f" style="flex:1;min-width:140px">${lbl}${k==="nacimiento" && ed != null ? ` <span class="muted">(${ed} años)</span>` : ""}<input ${ty} value="${esc(v)}" ${at}></label>`; };
+  return head + `<div class="ficha" style="margin-top:8px;display:flex;flex-direction:column;gap:12px">${FICHA.map(([tit, cs]) => `<div><div class="small" style="font-weight:700;margin-bottom:6px">${tit}</div><div class="row" style="flex-wrap:wrap;align-items:flex-start">${cs.map(campo).join("")}</div></div>`).join("")}<div class="small muted">Se guarda sola al salir de cada campo. Solo la ves tú.</div></div>`;
+}
+
 /* ----- Equipo ----- */
 function vEquipo(){
   const list = Object.entries(S.alumnos).sort((a,b) => (a[1].nombre||"").localeCompare(b[1].nombre||""));
@@ -1172,6 +1196,7 @@ function vEquipo(){
         ${nv(id) ? `<span class="chip pk">Novedades activas</span>` : ""}
       </div>
       <div class="small muted">Último registro: ${fmtDate(last)} · Total e1RM: ${tot ? fmtKg(tot)+" kg" : "—"}${gl ? ` · GL ${fmt1(gl)}` : ""}</div>
+      ${fichaHtml(id, a)}
       <div class="row between">
         <label class="f">Pagado hasta<input type="date" value="${esc(pago)}" data-change="pago" data-id="${esc(id)}"></label>
         <label class="f" style="flex:1;min-width:170px">Correo<input type="email" value="${esc(a.correo || S.emails[id] || "")}" data-change="contacto" data-k="correo" data-id="${esc(id)}" placeholder="alumno@correo.com"></label>
@@ -2499,6 +2524,7 @@ const ACT = {
   ejGrupo: d => { const g = S.ejForm.grupos; const i = g.indexOf(d.k); if(i<0) g.push(d.k); else g.splice(i,1); render(); },
   editEj: d => { const e = S.ejercicios[d.id]; S.ejForm = {id:d.id, base:!!e.base, nombre:e.nombre, grupos:[...(e.grupos||[])], lift:e.lift||""}; render(); window.scrollTo(0,0); },
   ejMore: () => { S.ejLim += 60; $("#ejlist").innerHTML = ejListHtml(); },
+  fichaToggle: d => { S.fichaOpen = {...(S.fichaOpen||{}), [d.id]: !S.fichaOpen?.[d.id]}; render(); },
   cancelEj: () => { S.ejForm = {nombre:"",grupos:[],lift:""}; render(); },
   saveEj: async () => { const f = S.ejForm; if(!f.nombre.trim()){ toast("Ponle nombre al ejercicio.", true); return; }
     const id = f.id || slug(f.nombre); const prev = S.ejDb[id] || {}; const data = {nombre:f.nombre.trim(), grupos:f.grupos}; if(f.lift) data.lift = f.lift; if(prev.demo) data.demo = prev.demo; if(prev.link) data.link = prev.link; if(prev.pat) data.pat = prev.pat;
@@ -2546,6 +2572,12 @@ document.addEventListener("change", async e => {
     case "ejlink": { const v = t.value.trim(); if(v && !/^https?:\/\//.test(v)){ toast("Pega un enlace que empiece con https://", true); break; } await setEjDoc(d.id, {link: v || undefined}, v ? "Enlace guardado." : "Enlace quitado."); break; }
     case "fGrp": S.fGrp = t.value; render(); break;
     case "tplSel": S.tplSel = t.value; S.confirmDel = null; render(); break;
+    case "ficha": { const a = S.alumnos[d.id] || {}; let v = t.value.trim();
+      if(d.k === "peso"){ v = numOrNull(v); if((a.peso ?? null) === v) break; const na = {...a, peso: v}; if(await write("alumnos/"+d.id, na, "Ficha guardada.")){ S.alumnos[d.id] = na; render(); } break; }
+      if(d.k === "sexo"){ if((a.sexo||"") === v) break; const na = {...a, sexo: v}; if(await write("alumnos/"+d.id, na, "Ficha guardada.")){ S.alumnos[d.id] = na; render(); } break; }
+      if(v === (a.ficha?.[d.k] ?? "")) break;
+      const f = {...(a.ficha||{})}; if(v === "") delete f[d.k]; else f[d.k] = v;
+      const na = {...a, ficha: f}; if(await write("alumnos/"+d.id, na, "Ficha guardada.")){ S.alumnos[d.id] = na; render(); } break; }
     case "contacto": { const a = S.alumnos[d.id] || {}; const v = t.value.trim(); if(v === (a[d.k]||"")) break;
       if(d.k === "correo" && v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){ toast("Ese correo no parece válido.", true); break; }
       if(await write("alumnos/"+d.id, {...a, [d.k]: v}, "Contacto guardado.")){ S.alumnos[d.id] = {...a, [d.k]: v}; render(); } break; }
@@ -2627,13 +2659,13 @@ async function uploadVideo(key, file){
 const SECCIONES = [["activacion","Activación"],["principal","Principal"],["core","Core"],["cardio","Cardio"],["calma","Vuelta a la calma"]];
 const SEC_LBL = Object.fromEntries(SECCIONES);
 const RPE_OPC = [
-  [4,"Muy fácil","Puedo hacer seis o más","#5FD38A"],
-  [5,"Fácil","Puedo hacer cinco más","#86DD6E"],
-  [6,"Cómodo","Puedo hacer cuatro más","#A3E850"],
-  [7,"Moderado","Puedo hacer tres más","#D9DC4F"],
-  [8,"Exigente","Puedo hacer dos más","#F5C451"],
-  [9,"Muy difícil","Puedo hacer una más","#F59A5B"],
-  [10,"Al límite","No puedo hacer ninguna más","#F06A6A"]];
+  [4,"Muy fácil","6 o más repeticiones en recámara","#5FD38A"],
+  [5,"Fácil","5 repeticiones en recámara","#86DD6E"],
+  [6,"Cómodo","4 repeticiones en recámara","#A3E850"],
+  [7,"Moderado","3 repeticiones en recámara","#D9DC4F"],
+  [8,"Exigente","2 repeticiones en recámara","#F5C451"],
+  [9,"Muy difícil","1 repetición en recámara","#F59A5B"],
+  [10,"Al límite","0 en recámara: no podía hacer ni una más","#F06A6A"]];
 function carita(c, tipo){
   const boca = tipo === "feliz" ? '<path d="M13 23 Q20 29 27 23" stroke="#000000" stroke-width="2.6" fill="none" stroke-linecap="round"/>' : tipo === "neutra" ? '<path d="M14 25 H26" stroke="#000000" stroke-width="2.6" stroke-linecap="round"/>' : '<path d="M13 27 Q20 21 27 27" stroke="#000000" stroke-width="2.6" fill="none" stroke-linecap="round"/>';
   const ojos = tipo === "esfuerzo" ? '<path d="M11 14 L16 16.5 L11 19 M29 14 L24 16.5 L29 19" stroke="#000000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' : '<circle cx="14.5" cy="16" r="2.3" fill="#000000"/><circle cx="25.5" cy="16" r="2.3" fill="#000000"/>';
@@ -2688,7 +2720,7 @@ function ultimoPeso(u, ej, keyHoy){
   return best;
 }
 function cargaInfo(u, r, gr, keyHoy){ // {ult, sg} solo si el ejercicio lleva carga
-  if(!requiereKilos(r, gr) || esTiempo(r, gr)) return null;
+  if(!r?.ej || esTiempo(r, gr)) return null;
   const ult = ultimoPeso(u, r.ej, keyHoy), sg = suggestion(u, r.ej, gr);
   return ult || sg ? {ult, sg} : null;
 }
@@ -2736,28 +2768,6 @@ function barraSvg(valor){
   return `<svg class="gd-bar" viewBox="0 0 300 80" aria-hidden="true"><rect x="2" y="37" width="296" height="6" rx="3" fill="#888"/>${dibujo}</svg><div class="small">Barra de 20 kg · Por lado: ${piezas.join(" · ")}</div>`;
 }
 
-function cargaProximaSerie(u, r, gr, anterior, borrador){
-  if(!gr || !requiereKilos(r, gr)) return null;
-  const kg = numOrNull(anterior?.peso);
-  const rpe = numOrNull(anterior?.rpe);
-  const objetivo = rpeOf(gr);
-  const editado = numOrNull(borrador?.peso);
-  if(kilosValidos(editado)) return {kg:editado, titulo:"Peso de la próxima serie"};
-  if(gr.t === "%" && vNum(gr.v) > 0){
-    const prescrito = suggestion(u, r.ej, gr);
-    if(kilosValidos(prescrito)) return {kg:prescrito, titulo:"Peso sugerido según el porcentaje programado"};
-  }
-  if(kilosValidos(kg) && rpe >= 4 && rpe <= 10 && anterior.reps > 0 && gr.reps > 0 && !esTiempo(r, gr)){
-    const meta = objetivo ?? rpe;
-    const estimado = e1rm(kg, anterior.reps, rpe) * pctOf(gr.reps, meta) / 100;
-    const redondeado = esMancuerna(r.ej) ? Math.round(estimado) : round25(estimado);
-    const peso = Number(gr.reps) === Number(anterior.reps) && meta === rpe ? kg : redondeado;
-    return {kg:kilosValidos(peso) ? peso : kg, titulo:"Peso sugerido según tu RPE"};
-  }
-  if(kilosValidos(kg)) return {kg, titulo:"Peso de referencia de la serie anterior"};
-  const sugerido = suggestion(u, r.ej, gr);
-  return kilosValidos(sugerido) ? {kg:sugerido, titulo:"Peso sugerido para la próxima serie"} : null;
-}
 function vGuiado(){
   const c = gdCtx(); if(!c) return `<div class="empty">Este día no tiene ejercicios.</div>`;
   const {u, b, day, dk, main, act, cierre, ent} = c;
@@ -2774,7 +2784,6 @@ function vGuiado(){
     </div>`;
   }
   if(g.fase === "resumen") return resumenHtml(u, dk, true);
-  if(g.fase === "introCheckin") return `<div class="gd card"><h2 class="gd-title">Antes de comenzar</h2><p>Responde estas preguntas para contarme cómo llegas hoy a entrenar.</p><button class="gd-cta" data-act="gdResponder">Responder preguntas</button></div>`;
   if(g.fase === "checkin") return `<div class="gd card">${ckHtml(g.ck ||= {i:0, zonas:{}}, "gd", u, dk)}</div>`;
   if(g.fase === "rpeg") return `<div class="gd card">${rpegHtml(g.rpeG, u, dk, "gd")}<button class="gd-cta" data-act="rpegOk" ${g.rpeG == null ? "disabled" : ""}>Ver mi resumen</button></div>`;
   if(g.fase === "act"){
@@ -2794,7 +2803,6 @@ function vGuiado(){
   const r = main[g.idx]; const key = `${dk}|${r.id}`; const plan = planDe(r); const draft = draftDe(key, r, ent);
   const si = draft.findIndex(s => !s.hecho); const sIdx = si < 0 ? plan.length : si;
   const sig = main[g.idx+1];
-  const proximaCarga = g.fase !== "siguiente" ? cargaProximaSerie(u, r, plan[sIdx], draft[sIdx-1], draft[sIdx]) : null;
   if(g.fase === "descanso" || g.fase === "siguiente"){
     const left = Math.max(0, (g.restEnd - Date.now())/1000);
     const nxt = g.fase === "siguiente" ? sig : r;
@@ -2805,30 +2813,28 @@ function vGuiado(){
       ${g.fase === "siguiente" && descargar(r, draft) ? `<div class="gd-aviso">¡No olvides descargar la máquina y ordenar los implementos utilizados!</div>` : ""}
       ${nv(u) ? msgHtml(g.fase === "siguiente" ? msgDe("mot", u, dk, "sig"+g.idx) : msgDe(sIdx % 2 ? "edu" : "mot", u, dk, "des"+g.idx+"-"+sIdx), g.idx + sIdx) : ""}
       <div class="gd-next"><span class="small muted">${g.fase === "siguiente" ? "Siguiente" : "Ahora"}</span><b>${esc(nxt ? ejName(nxt.ej) : "Cierre de la sesión")}</b>${g.fase === "descanso" ? `<span class="small muted">Serie ${Math.min(sIdx+1, plan.length)} de ${plan.length}</span>` : ""}
-      ${g.fase === "descanso" && proximaCarga ? `<span class="small">${proximaCarga.titulo}</span><b style="color:var(--acc)">${fmtKg(proximaCarga.kg)} kg${esMancuerna(r.ej) ? " por mancuerna" : ""}</b>${esBarra(r.ej) ? barraSvg(proximaCarga.kg) : ""}` : ""}
       ${g.fase === "siguiente" && nxt ? (() => { const ci = cargaInfo(u, nxt, planDe(nxt)[0], `${dk}|${nxt.id}`); const kgU = esMancuerna(nxt.ej) ? " kg c/u" : " kg";
-        if(nv(u)){ const mm = requiereKilos(nxt, planDe(nxt)[0]) && !esTiempo(nxt, planDe(nxt)[0]) ? mejorMarca(u, nxt.ej, `${dk}|${nxt.id}`) : null; const sg2 = ci?.sg;
+        if(nv(u)){ const mm = !esTiempo(nxt, planDe(nxt)[0]) ? mejorMarca(u, nxt.ej, `${dk}|${nxt.id}`) : null; const sg2 = ci?.sg;
           return mm || sg2 ? `<span class="small">${mm ? `Tu mejor marca: <b>${fmtKg(mm.peso)}${kgU} × ${mm.reps}</b>` : "Sin marcas anteriores"}${sg2 ? ` · Sugerencia de tu coach: <b style="color:var(--acc)">${fmtKg(sg2)}${kgU}</b>` : ""}</span>` : ""; }
         return ci ? `<span class="small">${ci.ult ? `Última vez: <b>${fmtKg(ci.ult.peso)}${kgU}</b>` : "Sin registros anteriores"}${ci.sg ? ` · Sugerido: <b style="color:var(--acc)">${fmtKg(ci.sg)}${kgU}</b>` : ""}</span>` : ""; })() : ""}</div>
       <button class="gd-cta" data-act="gdGo">${g.fase === "siguiente" ? (nxt ? "Siguiente: "+esc(ejName(nxt.ej)) : "Ir al cierre") : "Empezar la serie"}</button>
       <button class="btn ghost pill" data-act="gdBack">‹ Atrás: corregir ${g.fase === "siguiente" ? "el ejercicio anterior" : "la serie anterior"}</button></div>`;
   }
   if(sIdx >= plan.length){ g.idx++; g.cur = null; gdSave(); return vGuiado(); }
-  const gr = plan[sIdx]; const conCarga = requiereKilos(r, gr);
-  const sg = conCarga ? suggestion(u, r.ej, gr) : null;
+  const gr = plan[sIdx]; const sg = suggestion(u, r.ej, gr);
   const prev = sIdx > 0 ? draft[sIdx-1] : null;
-  if(!g.cur || g.cur.key !== key || g.cur.i !== sIdx) g.cur = {key, i:sIdx, peso: conCarga ? (proximaCarga?.kg ?? "") : "", reps: numOrNull(draft[sIdx].reps) ?? (+gr.reps || "")};
-  const e = S.ejercicios[r.ej]; const manc = esMancuerna(r.ej); const tmp = esTiempo(r, gr); const uni = unidadDe(r, gr); const barra = conCarga && !tmp && esBarra(r.ej);
+  if(!g.cur || g.cur.key !== key || g.cur.i !== sIdx) g.cur = {key, i:sIdx, peso: numOrNull(draft[sIdx].peso) ?? numOrNull(prev?.peso) ?? sg ?? "", reps: numOrNull(draft[sIdx].reps) ?? (+gr.reps || "")};
+  const e = S.ejercicios[r.ej]; const manc = esMancuerna(r.ej); const tmp = esTiempo(r, gr); const uni = unidadDe(r, gr); const barra = !tmp && esBarra(r.ej);
   const intens = gr.t === "%" ? (gr.v ? vTxt(gr.v)+"%" : "") : gr.v != null && gr.v !== "" ? gr.t+" "+vTxt(gr.v) : "";
   const hechas = draft.filter(s => s.hecho).length;
   const sheet = g.fase === "rpe" ? `<div class="gd-sheetbg" data-act="gdRpeCancel"></div><div class="gd-sheet" role="dialog" aria-label="¿Qué tan difícil se sintió?">
       <div class="gd-grab"></div>
-      <div class="row between small muted"><span>${esc(ejName(r.ej))} · Serie ${sIdx+1} de ${plan.length}</span><span>${conCarga ? fmtKg(numOrNull(g.cur.peso))+" kg × " : ""}${esc(g.cur.reps)}${conCarga ? "" : " reps"}</span></div>
+      <div class="row between small muted"><span>${esc(ejName(r.ej))} · Serie ${sIdx+1} de ${plan.length}</span><span>${fmtKg(numOrNull(g.cur.peso))} kg × ${esc(g.cur.reps)}</span></div>
       <div class="gd-rpeicon"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="3" y="13" width="4" height="8" rx="2" fill="var(--acc)" opacity=".55"/><rect x="10" y="8" width="4" height="13" rx="2" fill="var(--acc)" opacity=".8"/><rect x="17" y="3" width="4" height="18" rx="2" fill="var(--acc)"/></svg></div>
       <h3>¿Qué tan difícil se sintió?</h3>
       ${intens ? `<div class="small" style="text-align:center;margin:-4px 0 6px">Objetivo de tu coach: <b>${esc(intens)}</b> · marca lo que sentiste de verdad</div>` : ""}
-      <p class="gd-rpesub">Al terminar la serie, ¿cuántas repeticiones más crees que podrías haber hecho?</p>
-      <div class="gd-rpe">${RPE_OPC.map(([v,l,dsc,c]) => `<button class="gd-rpeb" data-act="gdRpe" data-v="${v}" aria-pressed="${g.rpe===v}"><span class="gd-rpen" style="background:${c}">${v}</span><span class="gd-rpetx"><b>RPE ${v} · ${l}</b><span>${dsc}</span></span><span class="gd-rpeok" aria-hidden="true">${g.rpe===v ? "✓" : ""}</span></button>`).join("")}</div>
+      <p class="gd-rpesub">${nv(u) ? "Al terminar la serie, ¿cuántas repeticiones más crees que podrías haber hecho?" : "Piensa cuántas repeticiones más podías haber hecho al terminar la serie (repeticiones en recámara)."}</p>
+      <div class="gd-rpe">${(nv(u) ? RPE_OPC_NV : RPE_OPC).map(([v,l,dsc,c]) => `<button class="gd-rpeb" data-act="gdRpe" data-v="${v}" aria-pressed="${g.rpe===v}"><span class="gd-rpen" style="background:${c}">${v}</span><span class="gd-rpetx"><b>RPE ${v} · ${l}</b><span>${dsc}</span></span><span class="gd-rpeok" aria-hidden="true">${g.rpe===v ? "✓" : ""}</span></button>`).join("")}</div>
       <button class="gd-cta" data-act="gdOk" ${g.rpe == null ? "disabled" : ""}>Continuar <span aria-hidden="true">›</span></button></div>` : "";
   return `<div class="gd card">
     <div class="row between"><span class="gd-kicker">Ejercicio ${g.idx+1} de ${main.length}</span><span class="small muted">${fmtMin((Date.now()-g.ini)/60000)}</span></div>
@@ -2836,26 +2842,26 @@ function vGuiado(){
     <h2 class="gd-title">${esc(ejName(r.ej))}</h2>
     <div class="row"><span class="pillchip acc">Serie ${sIdx+1} de ${plan.length}</span><span class="pillchip">${esc(gr.reps || "?")} ${uLbl(uni)}</span>${intens && !tmp ? `<span class="pillchip" title="Objetivo que puso tu coach">Objetivo ${esc(intens)}</span>` : ""}${gr.ty ? `<span class="pillchip">${esc(gr.ty)}</span>` : ""}${r.tempo ? `<span class="pillchip">Tempo ${esc(r.tempo)}</span>` : ""}</div>
     ${r.nota ? `<div class="small" style="font-style:italic">${esc(r.nota)}</div>` : ""}
-    ${conCarga && nv(u) && sIdx === 0 && !hechas && pideAprox(r, gr) ? `<div class="gd-aviso">${AVISO_APROX}</div>` : ""}
-    ${conCarga && !tmp && nv(u) ? (() => { const mm = mejorMarca(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
+    ${nv(u) && sIdx === 0 && !hechas && pideAprox(r, gr) ? `<div class="gd-aviso">${AVISO_APROX}</div>` : ""}
+    ${!tmp && nv(u) ? (() => { const mm = mejorMarca(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
       const b = (v, txt) => `<button class="btn sm ${numOrNull(g.cur.peso) === v ? "" : "ghost"} pill" data-act="gdUsar" data-v="${v}">${txt}</button>`;
       return `<div class="gd-carga">
         ${mm ? `<div><span class="small muted">Tu última mejor marca fue de</span><b>${fmtKg(mm.peso)}${kgU} × ${esc(mm.reps)}</b><span class="small muted">${fmtDate(mm.fecha)}${mm.rpe != null ? " · RPE "+fmtNum(mm.rpe) : ""}</span>${b(mm.peso, "Usar "+fmtKg(mm.peso))}</div>` : `<div><span class="small muted">Tu mejor marca</span><b>Aún no hay</b><span class="small muted">Hoy marcas la primera</span></div>`}
         ${sg ? `<div class="sg"><span class="small muted">Sugerencia de tu coach</span><b>${fmtKg(sg)}${kgU}</b><span class="small muted">según tu historial</span>${b(sg, "Usar "+fmtKg(sg))}</div>` : ""}
       </div>`; })() : ""}
-    ${conCarga && !tmp && !nv(u) ? (() => { const ult = ultimoPeso(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
+    ${!tmp && !nv(u) ? (() => { const ult = ultimoPeso(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
       const b = (v, txt) => `<button class="btn sm ${numOrNull(g.cur.peso) === v ? "" : "ghost"} pill" data-act="gdUsar" data-v="${v}">${txt}</button>`;
       return (ult || sg) ? `<div class="gd-carga">
         ${ult ? `<div><span class="small muted">Última vez que lo hiciste</span><b>${fmtKg(ult.peso)}${kgU} × ${esc(ult.reps)}</b><span class="small muted">${fmtDate(ult.fecha)}</span>${b(ult.peso, "Usar "+fmtKg(ult.peso))}</div>` : `<div><span class="small muted">Última vez</span><b>Sin registros</b></div>`}
         ${sg ? `<div class="sg"><span class="small muted">Sugerido por la app</span><b>${fmtKg(sg)}${kgU}</b><span class="small muted">según tu historial</span>${b(sg, "Usar "+fmtKg(sg))}</div>` : ""}
       </div>` : ""; })() : ""}
-    ${prev?.hecho && !tmp ? `<div class="small muted">Serie anterior de hoy: ${conCarga ? fmtKg(numOrNull(prev.peso))+" kg × " : ""}${esc(prev.reps)}${conCarga ? "" : " reps"}</div>` : ""}
-    ${tmp ? (conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos","peso",g.cur.peso,manc ? 1 : 2.5,"") : "")+tiempoHtml(g, r, gr, uni, key, sIdx) : `<div class="${conCarga ? "gd-steps" : ""}">${conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos", "peso", g.cur.peso, manc ? 1 : 2.5, manc ? "por mancuerna" : "") : ""}${stepper("Repeticiones", "reps", g.cur.reps, 1, "")}</div>`}
+    ${prev?.hecho && !tmp ? `<div class="small muted">Serie anterior de hoy: ${fmtKg(numOrNull(prev.peso))} kg × ${esc(prev.reps)}</div>` : ""}
+    ${tmp ? (requiereKilos(r,gr) ? stepper(manc ? "Kilos por mancuerna" : "Kilos","peso",g.cur.peso,manc ? 1 : 2.5,"") : "")+tiempoHtml(g, r, gr, uni, key, sIdx) : `<div class="gd-steps">${stepper(manc ? "Kilos por mancuerna" : "Kilos", "peso", g.cur.peso, manc ? 1 : 2.5, manc ? "por mancuerna" : "")+stepper("Repeticiones", "reps", g.cur.reps, 1, "")}</div>`}
     ${barra ? `<div data-discos-gd>${barraSvg(g.cur.peso)}</div>` : ""}
     ${(() => { const demo = demoHtml(r, e, true); const inst = e?.inst?.length ? `<ol>${e.inst.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
       return demo ? `<details class="small muted"><summary style="cursor:pointer">Ver cómo se hace</summary><div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">${demo}${inst}</div></details>`
         : inst ? `<details class="small muted"><summary style="cursor:pointer">Instrucciones</summary><div style="margin-top:8px">${inst}</div></details>` : ""; })()}
-    ${tmp ? "" : `<button class="gd-cta" data-act="gdSerie" ${conCarga ? `data-exige-kilos ${kilosValidos(g.cur.peso) ? "" : "disabled"}` : ""}>${conCarga && !kilosValidos(g.cur.peso) ? "Ingresa los kilos para empezar" : "Terminé la serie"}</button>`}
+    ${tmp ? "" : `<button class="gd-cta" data-act="gdSerie" ${requiereKilos(r,gr) ? `data-exige-kilos ${kilosValidos(g.cur.peso) ? "" : "disabled"}` : ""}>${requiereKilos(r,gr) && !kilosValidos(g.cur.peso) ? "Ingresa los kilos para empezar" : "Terminé la serie"}</button>`}
     <div class="row between"><button class="btn ghost pill" data-act="gdSkip">Saltar ejercicio</button>${g.idx > 0 || hechas ? `<button class="btn ghost pill" data-act="gdBack">Atrás</button>` : ""}</div>
   </div>${sheet}`;
 }
@@ -2866,14 +2872,14 @@ function requiereKilos(r, gr){
   const equipo = S.ejercicios[r.ej]?.eq || "";
   const nombre = ejName(r.ej);
   if(/lastr|con (?:peso adicional|disco|barra|mancuerna|kettlebell)|lastre/i.test(nombre)) return true;
-  if(/peso corporal|sin (?:equipo|carga|peso)|banda|elástico|bodyweight|foam roller|fitball|colchoneta|barra de dominadas/i.test(equipo) || /peso corporal|sin (?:carga|peso)|marcha en el lugar/i.test(nombre)) return false;
+  if(/peso corporal|sin equipo|banda|elástico|bodyweight|foam roller|fitball|colchoneta|barra de dominadas/i.test(equipo)) return false;
   if(/barra|mancuerna|polea|kettlebell|balón medicinal/i.test(equipo)) return true;
   if(secOf(r) === "cardio" || /bicicleta|trote|caminadora|elíptica|remo ergómetro/i.test(nombre)) return false;
   if(/máquina/i.test(equipo) || S.ejercicios[r.ej]?.lift || /jalón|press|peso muerto|farmer|granjero/i.test(nombre)) return true;
   return !esTiempo(r,gr) && !/movilidad|estiramiento|dominada|flexiones|burpee|salto|plancha/i.test(nombre);
 }
 function kilosValidos(valor){ const kg = numOrNull(valor); return Number.isFinite(kg) && kg > 0; }
-function descargar(r, draft){ return requiereKilos(r, planDe(r)[0]) && !esTiempo(r, planDe(r)[0]) && secOf(r) !== "activacion" && (draft||[]).some(x => x.hecho && (numOrNull(x.peso) || 0) > 0); }
+function descargar(r, draft){ return !!r?.ej && !esTiempo(r, planDe(r)[0]) && secOf(r) !== "activacion" && (draft||[]).some(x => x.hecho && (numOrNull(x.peso) || 0) > 0); }
 function tiempoHtml(g, r, gr, uni, key, sIdx){
   const dur = (numOrNull(gr.reps) || 0) * (uni === "min" ? 60 : 1);
   const t = g.tmr && g.tmr.key === key && g.tmr.i === sIdx ? g.tmr : null;
@@ -3043,20 +3049,18 @@ function gdIrSiguiente(c, g){
 }
 async function gdGuardarSerie(x, rpe){ const {c, g, r, key} = x;
     const draft = draftDe(key, r, c.ent); const i = g.cur?.i ?? draft.findIndex(s => !s.hecho);
-    const conCarga = requiereKilos(r, planDe(r)[i]);
-    if(conCarga && !kilosValidos(g.cur.peso)) return toast("Ingresa los kilos de esta serie.",true);
+    if(requiereKilos(r,planDe(r)[i]) && !kilosValidos(g.cur.peso)) return toast("Ingresa los kilos de esta serie.",true);
     const tmp = esTiempo(r, planDe(r)[i]);
-    draft[i] = {peso: conCarga ? String(g.cur.peso) : "", reps: String(g.cur.reps ?? ""), rpe: tmp ? "" : rpe, hecho: true};
+    draft[i] = {peso: (tmp && !requiereKilos(r,planDe(r)[i])) || g.cur.peso === "" || g.cur.peso == null ? "" : String(g.cur.peso), reps: String(g.cur.reps ?? ""), rpe: tmp ? "" : rpe, hecho: true};
     const total = planDe(r).length; const quedan = draft.slice(0, total).some(s => !s.hecho);
     const desc = +r.descanso || (tmp ? 60 : S.ejercicios[r.ej]?.lift ? 180 : 120);
     if(quedan){ g.fase = "descanso"; g.restEnd = Date.now() + desc*1000; g.rang = false; g.cur = null; g.rpe = null; } else gdIrSiguiente(c, g);
     gdSave(); render(); await saveEntry(key, r.ej, true); }
 Object.assign(ACT, {
   modo: d => { S.modo = d.v; S.modoElegido = true; lsSet("dll_modo", d.v); render(); window.scrollTo(0,0); },
-  gdResponder: () => { if(S.gd?.fase !== "introCheckin") return; S.gd.fase = "checkin"; gdSave(); render(); },
   gdStart: () => { const c = gdCtx(); if(!c) return;
     S.gd = {dk:c.dk, dia:TODAY, ini:Date.now(), idx:0, fase: c.act.length ? "act" : (c.main.length ? "serie" : "cierre"), checks:{}, dolor:null, rpe:null, cur:null};
-    if(nv(c.u) && !ckHoy(c.u, c.dk)){ S.gd.fase = "introCheckin"; S.gd.ck = {i:0, zonas:{}}; }
+    if(nv(c.u) && !ckHoy(c.u, c.dk)){ S.gd.fase = "checkin"; S.gd.ck = {i:0, zonas:{}}; }
     gdSave(); try{ audioCtx ||= new (window.AudioContext||window.webkitAudioContext)(); audioCtx.resume(); }catch(e){} render(); window.scrollTo(0,0); },
   gdActOk: () => { const c = gdCtx(); S.gd.fase = c?.main.length ? "serie" : "cierre"; gdSave(); render(); },
   gdStep: d => { const g = S.gd; if(!g?.cur) return; const v = +d.v; const cur = numOrNull(g.cur[d.f]) || 0;
@@ -3145,6 +3149,14 @@ const NV_COL = ["#DA45A4", "#A3E850"];
 function star5(c, cls){ return `<svg class="${cls || "nv-star"}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.6l3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-5 7.2-.9z" fill="${c}"/></svg>`; }
 
 /* ----- 1. Escala RPE conversacional ----- */
+const RPE_OPC_NV = [
+  [4,"Muy fácil","Podría haber hecho seis o más.","#5FD38A"],
+  [5,"Fácil","Podría haber hecho cinco más.","#86DD6E"],
+  [6,"Cómodo","Podría haber hecho cuatro más.","#A3E850"],
+  [7,"Moderado","Podría haber hecho tres más.","#D9DC4F"],
+  [8,"Exigente","Podría haber hecho dos más.","#F5C451"],
+  [9,"Muy difícil","Podría haber hecho una más.","#F59A5B"],
+  [10,"Al límite","No podría haber hecho ninguna más.","#F06A6A"]];
 
 /* ----- 2. Mejor marca comparable y aproximaciones ----- */
 // Mejor desempeño = la serie con el RM estimado más alto (sirve para comparar un single con una serie de 8).
