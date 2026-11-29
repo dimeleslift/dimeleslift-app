@@ -262,6 +262,14 @@
     throw new Error("No se pudo guardar después de varios cambios concurrentes.");
   }
 
+  // Al guardar una serie, pide al servidor que la lleve a la planilla de Google Sheets del alumno.
+  // Supabase ya la tiene guardada; si Sheets falla, el servidor la deja pendiente y la reintenta.
+  let syncTimer = null;
+  function pedirSyncSheets() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { try { sb.functions.invoke("sheets-sync", { body: {} }).catch(() => {}); } catch (e) {} }, 1200);
+  }
+
   const db = {
     collection(col) {
       return {
@@ -280,6 +288,7 @@
           const { error } = await sb.from("docs").upsert({ collection: col, id, data: clean, updated_at: new Date().toISOString() });
           if (error) throw mapErr(error);
           soon(col);
+          if (col === "registros") pedirSyncSheets();
         },
         async patch(before, after, include) {
           const clean = JSON.parse(JSON.stringify(after));
@@ -294,6 +303,7 @@
           try {
             const saved = await pending;
             soon(col);
+            if (col === "registros") pedirSyncSheets();
             return saved;
           } finally {
             if (pendingPatches.get(path) === pending) pendingPatches.delete(path);
