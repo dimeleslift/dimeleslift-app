@@ -412,6 +412,24 @@ html.tp-lock{overflow:hidden}
 .tp-pclose{align-self:stretch;margin-top:4px}
 @media (min-width:700px){.tp-panel{left:auto;top:0;width:min(460px,100%);max-height:none;border-radius:24px 0 0 24px;border-top:0;border-left:1px solid var(--line);padding:22px 24px 30px}.tp-panel .gd-grab{display:none}}
 @media (max-width:480px){.tp-go{flex-direction:column;align-items:stretch}.tp-cta{width:100%}}
+
+/* ---- Usabilidad en el teléfono (29 nov 2026) ----
+   touch-action: sin zoom por doble toque, así un toque rápido repetido (ej. «Saltar») siempre cuenta.
+   «Salir» vive en la barra de arriba y no flota sobre el contenido. Avisos más compactos. */
+button,a,input,select,textarea,label,summary,[data-act]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#dll-out{display:none!important}
+.salir{background:none;border:1px solid var(--campo);color:var(--muted);border-radius:999px;padding:5px 12px;font-weight:600;font-size:.78rem;cursor:pointer}
+.gd-volver{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:30;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--panel);border:1px solid var(--acc);border-radius:16px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:520px;margin:0 auto}
+.gd-volver .t{font-family:var(--display);font-size:1.4rem;font-weight:800;font-variant-numeric:tabular-nums}
+@media (max-width:640px){
+  .salir{order:1;margin-left:auto}
+  .nav{order:2;flex-wrap:nowrap}
+  .tab{white-space:nowrap;padding:8px 4px;font-size:.84rem}
+  .banner{padding:8px 10px;font-size:.8rem;gap:6px;line-height:1.3}
+  .banner .btn{padding:4px 10px;font-size:.74rem}
+  .timer{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .main{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+}
 </style>
 <script>
 /* Dimeleslift · Crear / recuperar contraseña con código (arreglo del loop) */
@@ -1114,6 +1132,7 @@ function header(){
   return `<header class="top"><div class="topin">
     <div class="brand"><span class="logo" aria-label="dimeLESlift">dime<b>LES</b>lift</span><small>${S.isOwner && S.role==="coach" ? "Coach" : "Alumno"}</small></div>
     <nav class="nav">${tabs.map(([k,l]) => `<button class="tab" data-act="tab" data-v="${k}" aria-current="${S.tab===k}">${l}</button>`).join("")}</nav>
+    ${S.state === "ok" ? `<button class="salir" data-act="salir">Salir</button>` : ""}
   </div></header>`;
 }
 
@@ -2336,8 +2355,14 @@ function vPerfil(){ const u = viewUid(); return `<div class="card"><h2>Tu perfil
 
 /* ----- Cronómetro de descanso ----- */
 function timerHtml(){
-  const alumnoView = S.state==="ok" && !(S.isOwner && S.role==="coach") && S.tab==="entrenar" && S.alumnos[viewUid()] && (getModo() !== "guiado" || S.avQ);
+  const alumnoView = S.state==="ok" && !(S.isOwner && S.role==="coach") && S.alumnos[viewUid()];
   if(!alumnoView) return "";
+  // Si hay una sesión guiada en descanso y la alumna se fue a otra pantalla, se ve el descanso y un botón para volver
+  const g = S.gd; const enSesion = g && (g.fase === "descanso" || g.fase === "siguiente") && g.dia === TODAY;
+  const viendoSesion = S.tab === "entrenar" && getModo() === "guiado" && !S.avQ && gdCtx()?.dk === g?.dk;
+  if(enSesion && !viendoSesion){ const left = (g.restEnd - Date.now())/1000;
+    return `<div class="gd-volver"><div><span class="small muted">Descanso</span><div class="t" id="gdt2">${left > 0 ? fmtSeg(left) : "¡Vamos!"}</div></div><button class="btn pri" data-act="gdVolver">Volver a mi sesión</button></div>`; }
+  if(S.tab !== "entrenar" || getModo() === "guiado" || S.avQ) return "";
   const t = S.timer; const left = t ? Math.max(0, Math.ceil((t.end - Date.now())/1000)) : 0;
   const mm = `${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`;
   return `<div class="timer ${t && left===0 ? "ring" : ""}" id="timer"><span class="small muted">Descanso</span><span class="t" id="tt">${t ? mm : "—"}</span>
@@ -2346,6 +2371,7 @@ function timerHtml(){
 }
 let audioCtx = null;
 function beep(){ try{ audioCtx ||= new (window.AudioContext||window.webkitAudioContext)(); [0,0.35,0.7].forEach(o => { const os = audioCtx.createOscillator(), g = audioCtx.createGain(); os.frequency.value = 880; os.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(0.25, audioCtx.currentTime+o); g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+o+0.3); os.start(audioCtx.currentTime+o); os.stop(audioCtx.currentTime+o+0.3); }); if(navigator.vibrate) navigator.vibrate([300,150,300]); }catch(e){} }
+["visibilitychange","pageshow","focus"].forEach(ev => addEventListener(ev, () => { if(document.hidden) return; try{ if(S.gd || S.timer) render(); }catch(e){} }));
 setInterval(() => {
   const t = S.timer; if(!t) return;
   const left = Math.max(0, Math.ceil((t.end - Date.now())/1000));
@@ -3125,6 +3151,10 @@ Object.assign(ACT, {
   gdRpeCancel: () => { S.gd.fase = "serie"; gdSave(); render(); },
   gdOk: async () => { const x = gdCur(); if(!x?.r || x.g.rpe == null) return; return gdGuardarSerie(x, String(x.g.rpe)); },
   gdMas30: () => { const g = S.gd; g.restEnd = Math.max(Date.now(), g.restEnd) + 30000; g.rang = false; gdSave(); render(); },
+  gdVolver: () => { const g = S.gd; if(!g) return; const [bid, w, d] = g.dk.split("|"); const p = S.prog[viewUid()];
+    const bi = (p?.bloques||[]).findIndex(b => b.id === bid); if(bi >= 0) S.av = {...(S.av||{}), b:bi, w:+w, d:+d, uid:viewUid()};
+    S.tab = "entrenar"; S.avQ = false; S.modo = "guiado"; S.modoElegido = true; render(); window.scrollTo(0,0); },
+  salir: async () => { try{ await window.__sb?.auth.signOut(); }catch(e){} location.reload(); },
   gdGo: () => { const g = S.gd; if(g.fase === "siguiente") g.idx++; g.fase = "serie"; g.cur = null; gdSave(); render(); window.scrollTo(0,0); },
   gdSkip: () => { const c = gdCtx(); if(!c) return; gdIrSiguiente(c, S.gd); if(S.gd.fase === "siguiente"){ S.gd.idx++; S.gd.fase = "serie"; } gdSave(); render(); window.scrollTo(0,0); },
   gdBack: () => { const g = S.gd; if(g.fase === "cierre"){ g.idx = Math.max(0, g.idx - 1); g.fase = "serie"; }
@@ -3163,8 +3193,8 @@ setInterval(() => {
 }, 250);
 setInterval(() => {
   const g = S.gd; if(!g || !(g.fase === "descanso" || g.fase === "siguiente")) return;
-  const left = (g.restEnd - Date.now())/1000; const el = document.getElementById("gdt");
-  if(el){ el.textContent = left > 0 ? fmtSeg(left) : "¡Vamos!"; el.classList.toggle("done", left <= 0); }
+  const left = (g.restEnd - Date.now())/1000;
+  for(const el of [document.getElementById("gdt"), document.getElementById("gdt2")]) if(el){ el.textContent = left > 0 ? fmtSeg(left) : "¡Vamos!"; el.classList.toggle("done", left <= 0); }
   if(left <= 0 && !g.rang){ g.rang = true; beep(); gdSave(); }
 }, 250);
 
