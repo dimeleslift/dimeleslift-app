@@ -637,7 +637,7 @@ html.tp-lock{overflow:hidden}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="shim.js?v=2"></script>
-<script src="historias.js"></script>
+<script src="historias.js?v=2"></script>
 <script>
 "use strict";
 /* ---------- Constantes ---------- */
@@ -2694,9 +2694,19 @@ const UNIDADES = [["","Auto"],["reps","reps"],["s","seg"],["min","min"]];
 function unidadDe(r, gr){
   if(gr?.u) return gr.u;
   const n = (r?.ej ? ejName(r.ej) : "") || "";
+  if(secOf(r) === "calma" || /vuelta a la calma|elongaci|estiramiento/i.test(n)) return "min";
   if(secOf(r) === "cardio" || /bicicleta|\bbici\b|el[ií]ptica|trote|trotar|caminata|caminar|cinta de correr|ergómetro|ergometro|air ?bike|assault|saltar la cuerda|salto de cuerda|comba|cardio|spinning|escaladora|stepper/i.test(n)) return "min";
   if(/plancha|plank|isom[eé]tric|hollow|wall sit|sentadilla en pared|dead hang|colgad[oa]|suspensi[oó]n en barra|copenhague|l-sit/i.test(n)) return "s";
   return "reps";
+}
+// Duración indicada: el campo del plan o, si está vacío, el tiempo escrito en la nota ("10 minutos", "30 seg")
+function repsPlan(r, gr){
+  const n = numOrNull(gr?.reps); const u = unidadDe(r, gr);
+  if(n || u === "reps") return n;
+  const m = /(\d+(?:[.,]\d+)?)\s*(minutos?|min|segundos?|seg|s)\b/i.exec(r?.nota || ""); if(!m) return null;
+  let v = +m[1].replace(",", "."); const enMin = /^m/i.test(m[2]);
+  if(u === "s" && enMin) v *= 60; if(u === "min" && !enMin) v = Math.round(v/6)/10;
+  return v || null;
 }
 function esTiempo(r, gr){ return unidadDe(r, gr) !== "reps"; }
 function uLbl(u){ return u === "s" ? "s" : u === "min" ? "min" : "reps"; }
@@ -2866,7 +2876,7 @@ function vGuiado(){
     <div class="row between"><span class="gd-kicker">Ejercicio ${g.idx+1} de ${main.length}</span><span class="small muted">${fmtMin((Date.now()-g.ini)/60000)}</span></div>
     <div class="gd-prog"><span style="width:${Math.round((g.idx + hechas/Math.max(1,plan.length))/Math.max(1,main.length)*100)}%"></span></div>
     <h2 class="gd-title">${esc(ejName(r.ej))}</h2>
-    <div class="row"><span class="pillchip acc">Serie ${sIdx+1} de ${plan.length}</span><span class="pillchip">${esc(gr.reps || "?")} ${uLbl(uni)}</span>${intens && !tmp ? `<span class="pillchip" title="Objetivo que puso tu coach">Objetivo ${esc(intens)}</span>` : ""}${gr.ty ? `<span class="pillchip">${esc(gr.ty)}</span>` : ""}${r.tempo ? `<span class="pillchip">Tempo ${esc(r.tempo)}</span>` : ""}</div>
+    <div class="row"><span class="pillchip acc">Serie ${sIdx+1} de ${plan.length}</span>${repsPlan(r, gr) ? `<span class="pillchip">${esc(fmtKg(repsPlan(r, gr)))} ${uLbl(uni)}</span>` : ""}${intens && !tmp ? `<span class="pillchip" title="Objetivo que puso tu coach">Objetivo ${esc(intens)}</span>` : ""}${gr.ty ? `<span class="pillchip">${esc(gr.ty)}</span>` : ""}${r.tempo ? `<span class="pillchip">Tempo ${esc(r.tempo)}</span>` : ""}</div>
     ${r.nota ? `<div class="small" style="font-style:italic">${esc(r.nota)}</div>` : ""}
     ${conCarga && nv(u) && sIdx === 0 && !hechas && pideAprox(r, gr) ? `<div class="gd-aviso">${AVISO_APROX}</div>` : ""}
     ${conCarga && !tmp && nv(u) ? (() => { const mm = mejorMarca(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
@@ -2882,12 +2892,12 @@ function vGuiado(){
         ${sg ? `<div class="sg"><span class="small muted">Sugerido por la app</span><b>${fmtKg(sg)}${kgU}</b><span class="small muted">según tu historial</span>${b(sg, "Usar "+fmtKg(sg))}</div>` : ""}
       </div>` : ""; })() : ""}
     ${prev?.hecho && !tmp ? `<div class="small muted">Serie anterior de hoy: ${conCarga ? fmtKg(numOrNull(prev.peso))+" kg × " : ""}${esc(prev.reps)}${conCarga ? "" : " reps"}</div>` : ""}
-    ${tmp ? (conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos","peso",g.cur.peso,manc ? 1 : 2.5,"") : "")+tiempoHtml(g, r, gr, uni, key, sIdx) : `<div class="${conCarga ? "gd-steps" : ""}">${conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos", "peso", g.cur.peso, manc ? 1 : 2.5, manc ? "por mancuerna" : "") : ""}${stepper("Repeticiones", "reps", g.cur.reps, 1, "")}</div>`}
+    ${tmp ? (conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos","peso",g.cur.peso,manc ? 1 : 2.5,"") : "")+tiempoHtml(g, r, gr, uni, key, sIdx, g.idx === main.length - 1 && sIdx === plan.length - 1) : `<div class="${conCarga ? "gd-steps" : ""}">${conCarga ? stepper(manc ? "Kilos por mancuerna" : "Kilos", "peso", g.cur.peso, manc ? 1 : 2.5, manc ? "por mancuerna" : "") : ""}${stepper("Repeticiones", "reps", g.cur.reps, 1, "")}</div>`}
     ${barra ? `<div data-discos-gd>${barraSvg(g.cur.peso)}</div>` : ""}
     ${(() => { const demo = demoHtml(r, e, true); const inst = e?.inst?.length ? `<ol>${e.inst.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
       return demo ? `<details class="small muted"><summary style="cursor:pointer">Ver cómo se hace</summary><div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">${demo}${inst}</div></details>`
         : inst ? `<details class="small muted"><summary style="cursor:pointer">Instrucciones</summary><div style="margin-top:8px">${inst}</div></details>` : ""; })()}
-    ${tmp ? "" : `<button class="gd-cta" data-act="gdSerie" ${conCarga ? `data-exige-kilos ${kilosValidos(g.cur.peso) ? "" : "disabled"}` : ""}>${conCarga && !kilosValidos(g.cur.peso) ? "Ingresa los kilos para empezar" : "Terminé la serie"}</button>`}
+    ${tmp ? "" : `<button class="gd-cta" data-act="gdSerie" data-lbl="${g.idx === main.length - 1 && sIdx === plan.length - 1 ? "Terminé mi sesión" : "Terminé la serie"}" ${conCarga ? `data-exige-kilos ${kilosValidos(g.cur.peso) ? "" : "disabled"}` : ""}>${conCarga && !kilosValidos(g.cur.peso) ? "Ingresa los kilos para empezar" : g.idx === main.length - 1 && sIdx === plan.length - 1 ? "Terminé mi sesión" : "Terminé la serie"}</button>`}
     <div class="row between"><button class="btn ghost pill" data-act="gdSkip">Saltar ejercicio</button>${g.idx > 0 || hechas ? `<button class="btn ghost pill" data-act="gdBack">Atrás</button>` : ""}</div>
   </div>${sheet}`;
 }
@@ -2898,6 +2908,7 @@ function requiereKilos(r, gr){
   const equipo = S.ejercicios[r.ej]?.eq || "";
   const nombre = ejName(r.ej);
   if(/lastr|con (?:peso adicional|disco|barra|mancuerna|kettlebell)|lastre/i.test(nombre)) return true;
+  if(secOf(r) === "calma" || /vuelta a la calma|elongaci|estiramiento|respiraci/i.test(nombre)) return false;
   if(/peso corporal|sin (?:equipo|carga|peso)|banda|elástico|bodyweight|foam roller|fitball|colchoneta|barra de dominadas/i.test(equipo) || /peso corporal|sin (?:carga|peso)|marcha en el lugar/i.test(nombre)) return false;
   if(/barra|mancuerna|polea|kettlebell|balón medicinal/i.test(equipo)) return true;
   if(secOf(r) === "cardio" || /bicicleta|trote|caminadora|elíptica|remo ergómetro/i.test(nombre)) return false;
@@ -2906,14 +2917,16 @@ function requiereKilos(r, gr){
 }
 function kilosValidos(valor){ const kg = numOrNull(valor); return Number.isFinite(kg) && kg > 0; }
 function descargar(r, draft){ return requiereKilos(r, planDe(r)[0]) && !esTiempo(r, planDe(r)[0]) && secOf(r) !== "activacion" && (draft||[]).some(x => x.hecho && (numOrNull(x.peso) || 0) > 0); }
-function tiempoHtml(g, r, gr, uni, key, sIdx){
-  const dur = (numOrNull(gr.reps) || 0) * (uni === "min" ? 60 : 1);
+function tiempoHtml(g, r, gr, uni, key, sIdx, ult){
+  const rp = repsPlan(r, gr); const dur = (rp || 0) * (uni === "min" ? 60 : 1);
   const t = g.tmr && g.tmr.key === key && g.tmr.i === sIdx ? g.tmr : null;
   const esCal = secOf(r) === "activacion" || /calent|activaci/i.test(ejName(r.ej) + " " + (r.nota || ""));
-  const ind = `<div class="gd-ind"><span class="small muted">Indicado por tu coach</span><b>${esc(gr.reps || "?")} ${uni === "s" ? "segundos" : "minutos"}</b></div>`;
-  if(!t) return `${ind}
+  const ind = rp ? `<div class="gd-ind"><span class="small muted">Indicado por tu coach</span><b>${esc(fmtKg(rp))} ${uni === "s" ? "segundos" : "minutos"}</b></div>` : "";
+  const ya = ult ? "Terminé mi sesión" : "Ya lo hice, marcar como hecho";
+  if(!t) return dur ? `${ind}
     <button class="gd-cta" data-act="gdTmrIni" data-s="${dur}">▶ ${esCal ? "Iniciar calentamiento" : "Iniciar temporizador"}</button>
-    <button class="btn ghost pill" data-act="gdTmrYa">Ya lo hice, marcar como hecho</button>`;
+    <button class="btn ghost pill" data-act="gdTmrYa">${ya}</button>`
+    : `<button class="gd-cta" data-act="gdTmrYa">${ult ? "Terminé mi sesión" : "Listo, lo hice"}</button>`;
   const left = Math.max(0, (t.end - Date.now())/1000);
   return `${ind}
     <div class="gd-clock ${left <= 0 ? "done" : ""}" id="gdtmr">${left > 0 ? fmtSeg(left) : "¡Tiempo!"}</div>
@@ -3103,7 +3116,7 @@ Object.assign(ACT, {
   gdTmrIni: d => { const g = S.gd; if(!g?.cur) return; const x = gdCur(); if(x?.r && requiereKilos(x.r,planDe(x.r)[g.cur.i]) && !kilosValidos(g.cur.peso)) return toast("Ingresa los kilos antes de iniciar.",true); g.tmr = {key:g.cur.key, i:g.cur.i, ini:Date.now(), end:Date.now() + (+d.s||0)*1000, dur:+d.s||0, rang:false};
     try{ audioCtx ||= new (window.AudioContext||window.webkitAudioContext)(); audioCtx.resume(); }catch(e){} gdSave(); render(); },
   gdTmrCancel: () => { S.gd.tmr = null; gdSave(); render(); },
-  gdTmrYa: () => { const x = gdCur(); if(!x?.r) return; const g = x.g; const gr = planDe(x.r)[g.cur.i] || planDe(x.r)[0]; g.cur.reps = numOrNull(gr?.reps) ?? ""; g.tmr = null; return gdGuardarSerie(x, ""); },
+  gdTmrYa: () => { const x = gdCur(); if(!x?.r) return; const g = x.g; const gr = planDe(x.r)[g.cur.i] || planDe(x.r)[0]; g.cur.reps = repsPlan(x.r, gr) ?? ""; g.tmr = null; return gdGuardarSerie(x, ""); },
   gdTmrFin: () => { const x = gdCur(); if(!x?.r) return; const g = x.g; const t = g.tmr; const gr = planDe(x.r)[g.cur.i] || planDe(x.r)[0];
     const uni = unidadDe(x.r, gr); const hecho = t ? Math.min(t.dur, (Date.now() - t.ini)/1000) : 0;
     // Registra el tiempo real hecho (si terminó antes) o el indicado (si completó el temporizador)
@@ -3142,7 +3155,7 @@ Object.assign(ACT, {
     render(); window.scrollTo(0,0); },
   gdShare: d => abrirEditorHistoria(d.k)
 });
-document.addEventListener("input", e => { const d = e.target.dataset; if(d.gd && S.gd?.cur){ S.gd.cur[d.gd] = String(e.target.value).replace(",", "."); if(d.gd === "peso"){ const boton = document.querySelector("[data-exige-kilos]"); if(boton){ boton.disabled = !kilosValidos(e.target.value); boton.textContent = boton.disabled ? "Ingresa los kilos para empezar" : "Terminé la serie"; } const panel = document.querySelector("[data-discos-gd]"); if(panel) panel.innerHTML = barraSvg(e.target.value); } gdSave(); } });
+document.addEventListener("input", e => { const d = e.target.dataset; if(d.gd && S.gd?.cur){ S.gd.cur[d.gd] = String(e.target.value).replace(",", "."); if(d.gd === "peso"){ const boton = document.querySelector("[data-exige-kilos]"); if(boton){ boton.disabled = !kilosValidos(e.target.value); boton.textContent = boton.disabled ? "Ingresa los kilos para empezar" : (boton.dataset.lbl || "Terminé la serie"); } const panel = document.querySelector("[data-discos-gd]"); if(panel) panel.innerHTML = barraSvg(e.target.value); } gdSave(); } });
 setInterval(() => {
   const g = S.gd; if(!g?.tmr) return; const el = document.getElementById("gdtmr"); const left = (g.tmr.end - Date.now())/1000;
   if(el){ el.textContent = left > 0 ? fmtSeg(left) : "¡Tiempo!"; el.classList.toggle("done", left <= 0); }

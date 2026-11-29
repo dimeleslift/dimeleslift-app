@@ -16,7 +16,7 @@ function abrirEditorHistoria(dk) {
     <label class="f">Mi historia<select name="modo"><option value="peso" ${mayor ? "" : "disabled"}>Mi mayor carga</option><option value="ej">Elegir mi ejercicio</option><option value="total">Mi sesión completa</option></select></label>
     <div class="opciones"><label class="f">Ejercicio<select name="ejercicio"></select></label><label class="f">Serie<select name="serie"></select></label></div>
     <canvas width="1080" height="1920" aria-label="Vista previa de tu historia" style="display:block;max-height:42dvh;max-width:100%;width:auto;margin:12px auto;border-radius:10px"></canvas>
-    <p>Etiquétame para que pueda compartir tu logro.</p><button class="btn ghost copiar">Copiar @dimeleslift</button><span role="status"></span><button class="gd-cta enviar" style="margin-top:12px">Compartir historia</button>`;
+    <p>Etiquétame para que pueda compartir tu logro.</p><button class="btn ghost copiar">Copiar @dimeleslift</button><span role="status"></span><button class="gd-cta enviar" style="margin-top:12px">Compartir historia</button><button class="btn ghost pill ahora-no" style="margin-top:8px;width:100%">Ahora no, volver</button>`;
   document.body.append(dialog);
   const get = selector => dialog.querySelector(selector);
   const modo = get('[name="modo"]'), ejercicio = get('[name="ejercicio"]'), serie = get('[name="serie"]');
@@ -56,7 +56,8 @@ function abrirEditorHistoria(dk) {
   }
   ejercicio.onchange = () => { cargarSeries(); dibujar(); };
   modo.onchange = serie.onchange = dibujar;
-  get('[aria-label="Cerrar"]').onclick = () => dialog.close();
+  get('[aria-label="Cerrar"]').onclick = () => dialog.close()
+  get(".ahora-no").onclick = () => dialog.close();
   dialog.onclose = () => dialog.remove();
   get(".copiar").onclick = async () => {
     try { await navigator.clipboard.writeText("@dimeleslift"); get('[role="status"]').textContent=" Usuario copiado."; }
