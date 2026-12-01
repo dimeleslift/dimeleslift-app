@@ -110,7 +110,7 @@ Deno.serve(async () => {
     const { data: pl } = await sb.from("planillas").select("sheet_id,bloques").eq("alumno_id", alumno).maybeSingle();
     if (!pl) { for (const f of filas) await marcar(f, "sin_destino", { detalle: "El alumno no tiene planilla vinculada." }); continue; }
     const { data: prog } = await sb.from("docs").select("data").eq("collection", "programas").eq("id", alumno).maybeSingle();
-    const cacheTab = new Map<string, Dia[][]>();
+    const cacheTab = new Map<string, { semanas: Dia[][]; values: unknown[][] }>();
     const escrituras: { f: Fila; data: { range: string; values: unknown[][] }[]; escrito: Record<string, unknown>; destino: string; detalle: string | null }[] = [];
     for (const f of filas) {
       try {
@@ -122,23 +122,31 @@ Deno.serve(async () => {
         const fila = ejercicios.find((e: { id: string }) => e.id === rid);
         if (!fila || !esPrincipal(fila)) { await marcar(f, "sin_destino", { detalle: "Ejercicio sin series en la planilla (calentamiento, core, cardio o vuelta a la calma): queda solo en Supabase." }); continue; }
         const k = ejercicios.filter(esPrincipal).findIndex((e: { id: string }) => e.id === rid);
-        if (!cacheTab.has(tab)) cacheTab.set(tab, leerPestana(await sheetsGet(pl.sheet_id, `'${tab}'!A1:Z400`)));
-        const dia = cacheTab.get(tab)![W]?.[D];
+        if (!cacheTab.has(tab)) { const values = await sheetsGet(pl.sheet_id, `'${tab}'!A1:Z400`); cacheTab.set(tab, { semanas: leerPestana(values), values }); }
+        const hoja = cacheTab.get(tab)!;
+        const dia = hoja.semanas[W]?.[D];
         const destinoFila = dia?.filas[k];
         if (!dia || !destinoFila) { await marcar(f, "sin_destino", { detalle: `No se encontró la semana ${W + 1}, día ${D + 1}, ejercicio ${k + 1} en la pestaña «${tab}».` }); continue; }
         const { data: ejDoc } = await sb.from("docs").select("data").eq("collection", "ejercicios").eq("id", f.ej || fila.ej).maybeSingle();
         const nombreApp = ejDoc?.data?.nombre || f.ej || "";
-        if (!parecido(nombreApp, destinoFila.nombre)) { await marcar(f, "sin_destino", { detalle: `Destino ambiguo: en la app es «${nombreApp}» y en la planilla la fila ${destinoFila.fila} dice «${destinoFila.nombre}».` }); continue; }
+        // Misma cantidad de ejercicios ese día en la app y en la planilla: la posición identifica la fila
+        // (la planilla puede tener el nombre en otro idioma). Si las cantidades difieren, se exige que el nombre calce.
+        const mismaEstructura = dia.filas.length === ejercicios.filter(esPrincipal).length;
+        if (!mismaEstructura && !parecido(nombreApp, destinoFila.nombre)) { await marcar(f, "sin_destino", { detalle: `Destino ambiguo: en la app es «${nombreApp}» y en la planilla la fila ${destinoFila.fila} dice «${destinoFila.nombre}».` }); continue; }
         const par = dia.pares[f.set_idx];
         if (!par) { await marcar(f, "sin_destino", { detalle: `La plantilla no tiene columna para la serie ${f.set_idx + 1}.` }); continue; }
         const cKg = `${col(par.kg)}${destinoFila.fila}`, cRpe = par.rpe != null ? `${col(par.rpe)}${destinoFila.fila}` : null;
-        const actual = await sheetsGet(pl.sheet_id, `'${tab}'!${cKg}:${cRpe || cKg}`);
-        const [vKg, vRpe] = actual[0] || [];
+        const filaValores = hoja.values[destinoFila.fila - 1] || [];
+        const vKg = filaValores[par.kg], vRpe = par.rpe != null ? filaValores[par.rpe] : undefined;
         const nuevo = { kg: f.peso, rpe: f.rpe };
         const previo = (f.escrito || {}) as { kg?: unknown; rpe?: unknown };
         const manual = (v: unknown, p: unknown, n: unknown) => !vacio(v) && !mismoValor(v, p) && !mismoValor(v, n);
         if (manual(vKg, previo.kg, nuevo.kg) || (cRpe && manual(vRpe, previo.rpe, nuevo.rpe))) {
           await marcar(f, "conflicto", { destino: `'${tab}'!${cKg}`, detalle: `La planilla tiene ${vKg ?? "–"} kg / RPE ${vRpe ?? "–"} y la app ${f.peso ?? "–"} kg / RPE ${f.rpe ?? "–"}. Se conservan ambos; revisar.` });
+          continue;
+        }
+        if (mismoValor(vKg, nuevo.kg) && (!cRpe || mismoValor(vRpe, nuevo.rpe))) {
+          await marcar(f, "ok", { destino: `'${tab}'!${cKg}${cRpe ? ":" + cRpe : ""}`, escrito: nuevo, detalle: "Ya estaba igual en la planilla", intentos: 0 });
           continue;
         }
         const data = [{ range: `'${tab}'!${cKg}`, values: [[f.peso ?? ""]] }];
