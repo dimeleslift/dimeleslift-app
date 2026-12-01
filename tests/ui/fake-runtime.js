@@ -26,7 +26,7 @@
     async me() { return { email: F.email, name: "" }; },
     async profiles(ids) { const o = {}; ids.forEach(i => (o[i] = { email: F.emails?.[i] || "", name: "" })); return o; }
   };
-  window.claude = { async use(n) { return { db, user, assets: {}, mcp: { callTool: async () => ({ ok: true }) } }[n]; } };
+  window.claude = { async use(n) { return { db, user, assets: {}, mcp: { callTool: async (srv, tool, args) => { (window.__mcp ||= []).push({ tool, args }); return (F.mcpResp || {})[tool] || { ok: true }; } } }[n]; } };
   // Cliente Supabase mínimo para la tabla planillas / sheet_sync (respeta "cada alumno ve solo lo suyo")
   const q = (rows) => { let r = rows; const b = {
     select() { return b; }, eq(k, v) { r = r.filter(x => x[k] === v); return b; }, neq(k, v) { r = r.filter(x => x[k] !== v); return b; },

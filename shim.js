@@ -366,6 +366,9 @@
     }
     return data || { ok: true };
   }
+  // Respaldo cuando falta la clave de Resend: deja el correo listo en Gmail (cuenta hola@).
+  // Después de esperar al servidor el navegador suele bloquear la ventana emergente, por eso
+  // también se devuelve el enlace para que la app muestre un botón que la coach toca.
   function gmailFallback(args) {
     const to = (args.to || []).join(",");
     let body = args.body || "";
@@ -373,7 +376,8 @@
     const cuenta = cfg.MAIL_ACCOUNT || "hola@dimeleslift.com";
     const href = "https://mail.google.com/mail/u/" + encodeURIComponent(cuenta) + "/?view=cm&fs=1&tf=1&to=" + encodeURIComponent(to) +
       "&su=" + encodeURIComponent(args.subject || "") + "&body=" + encodeURIComponent(body);
-    window.open(href, "_blank");
+    let w = null; try { w = window.open(href, "_blank"); } catch (_) {}
+    return { ok: true, modo: w ? "gmail" : "gmail_bloqueado", href };
   }
   const mcp = {
     async callTool(_server, tool, args) {
@@ -382,7 +386,7 @@
         try {
           return await fn({ accion: "aviso", to: args.to, subject: args.subject, html: args.htmlBody, text: args.body });
         } catch (e) {
-          if (e.code === "sin_clave") { gmailFallback(args); return { ok: true, modo: "gmail" }; }
+          if (e.code === "sin_clave") return gmailFallback(args);
           throw e;
         }
       }
