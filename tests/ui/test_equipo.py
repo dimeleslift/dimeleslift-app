@@ -48,6 +48,8 @@ def abrir(p, fx, ancho=1280, alto=900):
     pg.route("**/supabase-js@2", lambda r: r.fulfill(body="window.supabase={};", content_type="text/javascript"))
     pg.route("**/fonts.googleapis.com/**", lambda r: r.abort()); pg.route("**/fonts.gstatic.com/**", lambda r: r.abort())
     pg.route("**/s3.amazonaws.com/**", lambda r: r.abort())
+    xl = pathlib.Path("/home/claude/work/node_modules/xlsx/dist/xlsx.full.min.js")
+    if xl.exists(): pg.route("**/xlsx.full.min.js", lambda r: r.fulfill(body=xl.read_text(), content_type="text/javascript"))
     pg.goto((RAIZ / "index.html").as_uri()); pg.wait_for_timeout(1300)
     return ctx, pg
 
@@ -60,6 +62,9 @@ with sync_playwright() as p:
     ctx, pg = abrir(p, fixture(mcpResp={"send_message": {"ok": True, "modo": "gmail_bloqueado", "href": GMAIL}}))
     check(pg.locator(".eqsel-btn").count() == 1, "hay un solo selector de alumnos")
     check(pg.locator("text=Elige un alumno para ver").count() == 1, "sin alumno elegido no se despliega información individual")
+    cols = pg.evaluate("window.__colReads || []")
+    check(not any(c in cols for c in ("programas", "registros", "feedback")), f"la coach no descarga programas/registros de todos: {cols}")
+    check(pg.evaluate("window.__docReads.length") == 0, "sin alumno elegido no se lee ningún documento de alumno")
     check(pg.locator("input[data-change=contacto]").count() == 0, "no hay tarjetas con datos de cada alumno")
     pg.screenshot(path=str(CAP / "eq-1-inicio.png"), full_page=True)
 
@@ -77,6 +82,8 @@ with sync_playwright() as p:
     check(pg.locator(".eqsel-pop").count() == 0, "clic fuera cierra el selector")
     elegir(pg, "dab")
     check("Dabiana Carrero" in pg.locator(".eqsel-btn").inner_text(), "Enter elige a Dabiana")
+    reads = pg.evaluate("window.__docReads")
+    check(sorted(reads) == sorted(["programas/%s" % DAB, "registros/%s" % DAB, "feedback/%s" % DAB]), f"solo se cargan los datos de Dabiana: {reads}")
 
     print("3) Programación de Dabiana")
     check(pg.locator(".eqhead h3", has_text="Dabiana Carrero").count() == 1, "cabecera con su nombre")
@@ -143,6 +150,53 @@ with sync_playwright() as p:
     check(DAB not in al and al.get(nuevo, {}).get("nombre") == "Dabiana Carrero", "la gestionada con acceso enviado se vincula a su cuenta")
     check("gestion-x" in al, "una gestionada sin acceso enviado nunca se vincula")
     check(pg.evaluate("window.__data.programas['%s'].bloques.length" % nuevo) == 2, "su programa pasa a su cuenta")
+    ctx.close()
+
+    print("8) Importar planilla Excel")
+    ctx, pg = abrir(p, fixture())
+    elegir(pg, "dab")
+    pg.locator("#imp-file").set_input_files(str(RAIZ / "tests/ui/datos/planilla_prueba.xlsx")); pg.wait_for_timeout(1500)
+    txt = pg.locator(".card.hl").inner_text()
+    check("Hipertrofia 2" in txt and "Sin semanas detectadas" in txt, "detecta la pestaña con semanas y descarta MACROCICLO")
+    check("2 semanas" in txt and "desde el 9 nov" in txt.replace("09", "9"), f"2 semanas desde el lunes 9/11")
+    faltan = pg.locator("[data-impmap]").evaluate_all("els => els.map(e => e.dataset.impmap)")
+    check("Ejercicio inventado raro" in faltan, f"lista los ejercicios que no están en la base: {faltan}")
+    check(not any("Press de pecho" in f for f in faltan), "reconoce los ejercicios de la base por nombre")
+    pg.screenshot(path=str(CAP / "eq-6-importar-vista-previa.png"), full_page=True)
+    check(pg.evaluate("window.__data.programas['%s'].bloques.length" % DAB) == 2, "la vista previa no guarda nada")
+    pg.locator("[data-act=impConfirmar]").click(); pg.wait_for_timeout(1200)
+    pr = pg.evaluate("window.__data.programas['%s']" % DAB)
+    nuevo = [b for b in pr["bloques"] if b["nombre"] == "Hipertrofia 2"]
+    check(len(pr["bloques"]) == 3 and len(nuevo) == 1, "agrega el bloque Hipertrofia 2 sin tocar los anteriores")
+    b = nuevo[0] if nuevo else {"semanas": []}
+    check(b.get("inicio") == "2026-11-09" and len(b["semanas"]) == 2 and len(b["semanas"][0]["dias"]) == 2, f"inicio y estructura: {b.get('inicio')}")
+    d1 = b["semanas"][0]["dias"][0]["ejercicios"] if b["semanas"] else []
+    secs = [f["sec"] for f in d1]
+    check(secs[0] == "activacion" and secs[-3:] == ["core", "cardio", "calma"], f"secciones del día: {secs}")
+    hip = next((f for f in d1 if f["sec"] == "principal" and "10-12" in json.dumps(f) or "10–12" in f.get("nota", "")), None)
+    check(any(f["series"] and f["series"][0]["n"] == 3 and f["series"][0]["reps"] == 10 and f["series"][0]["v"] == "6-7" for f in d1), "series 3×10 @6-7 bien leídas")
+    raro = pg.evaluate("Object.entries(window.__data.ejercicios).find(([k,v]) => v.nombre === 'Ejercicio inventado raro')")
+    check(bool(raro), "el ejercicio que no estaba se agregó a la base")
+    reg = pg.evaluate("window.__data.registros['%s'] && window.__data.registros['%s'].entradas" % (DAB, DAB)) or {}
+    hist = [v for v in reg.values() if v.get("importado")]
+    check(len(hist) >= 4 and all(v["fecha"] >= "2026-11-09" for v in hist), f"historial de kilos/RPE importado: {len(hist)} ejercicios")
+    sent = next((v for v in hist if v["sets"] and v["sets"][0].get("peso") == 20 and len(v["sets"]) == 3), None)
+    check(bool(sent) and sent["sets"][2]["peso"] == 23 and sent["sets"][2]["rpe"] == 10, "kilos y RPE por serie correctos")
+    check(any(v["sets"][0].get("peso") == 12.5 for v in hist), "decimales con coma (12,5)")
+    print("   reimportar la misma planilla")
+    ids1 = [f["id"] for f in d1]
+    pg.locator("#imp-file").set_input_files(str(RAIZ / "tests/ui/datos/planilla_prueba.xlsx")); pg.wait_for_timeout(1500)
+    check(pg.locator("text=Reemplaza el bloque existente").count() == 1, "avisa que reemplaza el bloque con el mismo nombre")
+    pg.locator("[data-act=impConfirmar]").click(); pg.wait_for_timeout(1200)
+    pr2 = pg.evaluate("window.__data.programas['%s']" % DAB)
+    b2 = [b for b in pr2["bloques"] if b["nombre"] == "Hipertrofia 2"]
+    check(len(pr2["bloques"]) == 3 and len(b2) == 1 and b2[0]["id"] == b["id"], "no duplica: reemplaza conservando el id del bloque")
+    ids2 = [f["id"] for f in b2[0]["semanas"][0]["dias"][0]["ejercicios"]] if b2 else []
+    check(ids1 == ids2, "conserva los id de las filas (el historial sigue enganchado)")
+    reg2 = pg.evaluate("window.__data.registros['%s'].entradas" % DAB)
+    check(len(reg2) == len(reg), "no duplica el historial")
+    check(len(pg.evaluate("Object.values(window.__data.ejercicios).filter(v => v.nombre === 'Ejercicio inventado raro')")) == 1, "no duplica ejercicios nuevos")
+    pg.screenshot(path=str(CAP / "eq-7-importado.png"), full_page=True)
     ctx.close()
 
 print("\n" + ("TODO OK" if not fallas else f"{len(fallas)} FALLAS:\n - " + "\n - ".join(fallas)))

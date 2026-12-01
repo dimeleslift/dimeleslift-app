@@ -186,8 +186,19 @@
     const snap = { docs: data.map(r => ({ id: r.id, exists: true, data: () => r.data })), metadata: { fromCache: false } };
     ls.forEach(l => { try { l.ok(snap); } catch (e) { console.error(e); } });
   }
-  function soon(col) { clearTimeout(timers[col]); timers[col] = setTimeout(() => refresh(col), 60); }
-  const refreshAll = () => Object.keys(listeners).forEach(soon);
+  function soon(col) { if (!listeners[col] || !listeners[col].length) return; clearTimeout(timers[col]); timers[col] = setTimeout(() => refresh(col), 60); }
+
+  // Escucha de UN documento (la coach carga programa, registros y feedback solo del alumno elegido)
+  const docListeners = {};
+  async function refreshDoc(key) {
+    const ls = docListeners[key]; if (!ls || !ls.length) return;
+    const [col, id] = split(key);
+    const { data, error } = await sb.from("docs").select("data").eq("collection", col).eq("id", id).maybeSingle();
+    if (error) { ls.forEach(l => l.bad && l.bad(mapErr(error))); return; }
+    ls.forEach(l => { try { l.ok(data ? data.data : null); } catch (e) { console.error(e); } });
+  }
+  function soonDoc(key) { if (!docListeners[key] || !docListeners[key].length) return; clearTimeout(timers["#" + key]); timers["#" + key] = setTimeout(() => refreshDoc(key), 60); }
+  const refreshAll = () => { Object.keys(listeners).forEach(soon); Object.keys(docListeners).forEach(soonDoc); };
 
   let channel = null;
   function ensureChannel() {
@@ -195,7 +206,10 @@
     channel = sb.channel("dll-docs")
       .on("postgres_changes", { event: "*", schema: "public", table: "docs" }, p => {
         const col = (p.new && p.new.collection) || (p.old && p.old.collection);
-        col ? soon(col) : refreshAll();
+        const id = (p.new && p.new.id) || (p.old && p.old.id);
+        if (!col) { refreshAll(); return; }
+        soon(col);
+        if (id) soonDoc(col + "/" + id); else Object.keys(docListeners).filter(k => k.startsWith(col + "/")).forEach(soonDoc);
       })
       .subscribe();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
@@ -280,14 +294,31 @@
         }
       };
     },
+    // Un solo campo de todos los documentos de una colección (p. ej. los testimonios), sin bajar el resto
+    async field(col, f) {
+      const { data, error } = await sb.from("docs").select("id,v:data->" + f).eq("collection", col);
+      if (error) throw mapErr(error);
+      const out = {}; (data || []).forEach(r => { if (r.v != null) out[r.id] = r.v; });
+      return out;
+    },
     doc(path) {
       const [col, id] = split(path);
       return {
+        onSnapshot(ok, bad) {
+          (docListeners[path] ||= []).push({ ok, bad });
+          ensureChannel(); soonDoc(path);
+          return () => { docListeners[path] = (docListeners[path] || []).filter(l => l.ok !== ok); };
+        },
+        async get() {
+          const { data, error } = await sb.from("docs").select("data").eq("collection", col).eq("id", id).maybeSingle();
+          if (error) throw mapErr(error);
+          return data ? data.data : null;
+        },
         async set(data) {
           const clean = JSON.parse(JSON.stringify(data ?? {}));
           const { error } = await sb.from("docs").upsert({ collection: col, id, data: clean, updated_at: new Date().toISOString() });
           if (error) throw mapErr(error);
-          soon(col);
+          soon(col); soonDoc(path);
           if (col === "registros") pedirSyncSheets();
         },
         async patch(before, after, include) {
@@ -302,7 +333,7 @@
           pendingPatches.set(path, pending);
           try {
             const saved = await pending;
-            soon(col);
+            soon(col); soonDoc(path);
             if (col === "registros") pedirSyncSheets();
             return saved;
           } finally {
@@ -312,7 +343,7 @@
         async delete() {
           const { error } = await sb.from("docs").delete().eq("collection", col).eq("id", id);
           if (error) throw mapErr(error);
-          soon(col);
+          soon(col); soonDoc(path);
         }
       };
     }

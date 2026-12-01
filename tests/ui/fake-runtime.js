@@ -7,13 +7,19 @@
   window.__syncPedidos = 0;
   const listeners = {};
   const snap = col => ({ docs: Object.entries(data[col] || {}).map(([id, d]) => ({ id, exists: true, data: () => JSON.parse(JSON.stringify(d)) })), metadata: { fromCache: false } });
-  const notify = col => (listeners[col] || []).forEach(l => setTimeout(() => l(snap(col)), 0));
+  const docL = {};
+  const notify = col => { (listeners[col] || []).forEach(l => setTimeout(() => l(snap(col)), 0));
+    Object.keys(docL).filter(k => k.startsWith(col + "/")).forEach(k => { const id = k.slice(col.length + 1); const v = data[col]?.[id]; docL[k].forEach(f => setTimeout(() => f(v ? JSON.parse(JSON.stringify(v)) : null), 0)); }); };
+  window.__docReads = [];
   const get = (o, p) => p.reduce((x, k) => x?.[k], o);
   const db = {
-    collection(col) { return { onSnapshot(ok) { (listeners[col] ||= []).push(ok); setTimeout(() => ok(snap(col)), 0); return () => {}; } }; },
+    async field(col, f) { const o = {}; Object.entries(data[col] || {}).forEach(([id, d]) => { if (d && d[f] != null) o[id] = JSON.parse(JSON.stringify(d[f])); }); return o; },
+    collection(col) { window.__colReads = (window.__colReads || []).concat(col); return { onSnapshot(ok) { (listeners[col] ||= []).push(ok); setTimeout(() => ok(snap(col)), 0); return () => {}; } }; },
     doc(path) {
       const [col, id] = [path.slice(0, path.indexOf("/")), path.slice(path.indexOf("/") + 1)];
       return {
+        onSnapshot(ok) { (docL[path] ||= []).push(ok); window.__docReads.push(path); setTimeout(() => { const v = data[col]?.[id]; ok(v ? JSON.parse(JSON.stringify(v)) : null); }, 30); return () => {}; },
+        async get() { const v = data[col]?.[id]; return v ? JSON.parse(JSON.stringify(v)) : null; },
         async set(d) { (data[col] ||= {})[id] = JSON.parse(JSON.stringify(d)); window.__writes.push({ op: "set", path }); if (col === "registros") window.__syncPedidos++; notify(col); },
         async patch(before, after) { (data[col] ||= {})[id] = JSON.parse(JSON.stringify(after)); window.__writes.push({ op: "patch", path }); if (col === "registros") window.__syncPedidos++; notify(col); return JSON.parse(JSON.stringify(after)); },
         async delete() { delete (data[col] || {})[id]; notify(col); }
