@@ -864,7 +864,43 @@ mergeEj();
 const viewUid = () => S.isOwner ? S.cur : S.uid;
 
 /* ---------- Datos derivados ---------- */
-function activeBlockIdx(p){ let idx = 0; (p?.bloques||[]).forEach((b,i) => { if(b.inicio && b.inicio <= TODAY) idx = i; }); return idx; }
+/* ----- Cierre de bloque: un bloque cerrado (convalidado por la coach o el alumno) o completo da paso al siguiente aunque su fecha no llegue ----- */
+function progUid(p){ if(!p) return null; if(p === S.draft && S.draftUid) return S.draftUid; return Object.keys(S.prog||{}).find(k => S.prog[k] === p) ?? null; }
+function blockDks(b){ const out = []; (b?.semanas||[]).forEach((s,wi) => (s?.dias||[]).forEach((d,di) => out.push(`${b.id}|${wi}|${di}`))); return out; }
+function diaRegistrado(reg, dk){ if((reg?.hechos||{})[dk]) return true; const pre = dk+"|"; return Object.keys(reg?.entradas||{}).some(k => k.startsWith(pre)); }
+function diaConvalidado(reg, dk){ return (reg?.convalidados||{})[dk] || null; }
+function diaCumplido(reg, dk){ return diaRegistrado(reg, dk) || !!diaConvalidado(reg, dk); }
+function blockCierre(uid, b){ return (uid != null && b?.id) ? ((S.reg[uid]?.cierres||{})[b.id] || null) : null; }
+function blockCompleto(uid, b){ const ds = blockDks(b); const reg = S.reg[uid]; return ds.length > 0 && ds.every(dk => diaCumplido(reg, dk)); }
+function blockCerrado(uid, b){ return uid != null && !!b && (!!blockCierre(uid, b) || blockCompleto(uid, b)); }
+function blockPendientes(uid, b){ const reg = S.reg[uid]; return blockDks(b).filter(dk => !diaCumplido(reg, dk)); }
+function activeBlockIdx(p, uid){
+  const bl = p?.bloques || []; let idx = 0; bl.forEach((b,i) => { if(b.inicio && b.inicio <= TODAY) idx = i; });
+  if(uid === undefined) uid = progUid(p);
+  if(uid != null) while(idx < bl.length - 1 && blockCerrado(uid, bl[idx])) idx++;
+  return idx;
+}
+// El alumno puede cerrar su bloque desde la última semana; la coach, siempre
+function puedeCerrarAlumno(b){ const n = b?.semanas?.length || 0; return n > 0 && (!b.inicio || currentWeekIdx(b) >= n - 1); }
+async function cerrarBloque(uid, bi, por){
+  const p = S.prog[uid]; const b = p?.bloques?.[bi]; if(!b) return false;
+  const reg = S.reg[uid] || {}; const conv = {...(reg.convalidados||{})}; const pend = blockPendientes(uid, b);
+  pend.forEach(dk => conv[dk] = {fecha: TODAY, por});
+  const cierres = {...(reg.cierres||{}), [b.id]: {fecha: TODAY, por, dias: pend.length}};
+  const sig = p.bloques[bi+1];
+  const ok = await write("registros/"+uid, {...reg, entradas: reg.entradas || {}, convalidados: conv, cierres}, sig ? `Bloque cerrado. Ya está disponible «${sig.nombre || "el siguiente bloque"}».` : "Bloque cerrado.");
+  if(ok){ S.av = null; S.rv = null; }
+  return ok;
+}
+async function reabrirBloque(uid, bi){
+  const b = S.prog[uid]?.bloques?.[bi]; if(!b) return false;
+  const reg = S.reg[uid] || {}; const pre = b.id+"|";
+  const conv = {...(reg.convalidados||{})}; Object.keys(conv).forEach(k => { if(k.startsWith(pre)) delete conv[k]; });
+  const cierres = {...(reg.cierres||{})}; delete cierres[b.id];
+  const ok = await write("registros/"+uid, {...reg, entradas: reg.entradas || {}, convalidados: conv, cierres}, "Bloque reabierto. Los registros reales no se tocaron.");
+  if(ok){ S.av = null; S.rv = null; }
+  return ok;
+}
 function currentWeekIdx(b){ if(!b?.inicio) return 0; return clamp(Math.floor(daysBetween(b.inicio, TODAY)/7), 0, (b.semanas?.length||1)-1); }
 // RPE planificado por serie de una fila (para estimar el e1RM cuando no se anotó el RPE real)
 function planRpes(uid, e, rid){
@@ -1327,9 +1363,15 @@ function eqCabecera(id, a){
 function eqProgramacion(id){
   const p = S.prog[id]; const bl = p?.bloques || []; const ai = activeBlockIdx(p);
   const lista = bl.map((b,i) => ({b, i})).reverse().map(({b,i}) => {
-    const fin = bloqueFin(b); const estado = !b.inicio ? "Sin fecha" : b.inicio > TODAY ? "Próxima" : i === ai ? "Vigente" : "Anterior";
+    const fin = bloqueFin(b); const cierre = blockCierre(id, b);
+    const estado = i === ai ? "Vigente" : cierre ? "Cerrado" : !b.inicio ? "Sin fecha" : (b.inicio > TODAY && i > ai) ? "Próxima" : "Anterior";
+    const pend = i === ai && bl[i+1] && !blockCompleto(id, b) ? blockPendientes(id, b).length : 0;
+    const conf = S.eqCierreConf === id+"|"+i;
+    const accCierre = cierre ? `<button class="btn sm ghost" data-act="eqReabrir" data-id="${esc(id)}" data-i="${i}" title="Borra solo las convalidaciones; los registros reales se mantienen">Reabrir</button>`
+      : i === ai && bl[i+1] ? (conf ? `<button class="btn sm pri" data-act="eqCerrar" data-id="${esc(id)}" data-i="${i}">Confirmar cierre</button><button class="btn sm ghost" data-act="eqCerrarNo">Cancelar</button>`
+      : `<button class="btn sm" data-act="eqCerrar" data-id="${esc(id)}" data-i="${i}" title="Convalida los días sin registro y abre el siguiente bloque">Cerrar bloque${pend ? ` (${pend} sin registro)` : ""}</button>`) : "";
     return `<li class="${estado==="Vigente"?"vig":""}"><div><b>${esc(b.nombre||"Bloque "+(i+1))}</b><div class="small muted">${b.inicio ? fmtDate(b.inicio)+" – "+fmtDate(fin) : "Sin fecha de inicio"} · ${b.semanas?.length||0} semana${(b.semanas?.length||0)===1?"":"s"}</div></div>
-      <div class="row"><span class="chip ${estado==="Vigente"?"ok":estado==="Próxima"?"pk":""}">${estado}</span><button class="btn sm" data-act="eqBloque" data-id="${esc(id)}" data-i="${i}">${estado==="Anterior" ? "Ver" : "Editar"}</button></div></li>`;
+      <div class="row"><span class="chip ${estado==="Vigente"?"ok":estado==="Próxima"?"pk":""}" ${cierre ? `title="Cerrado el ${fmtDate(cierre.fecha)} por ${cierre.por==="alumno"?"el alumno":"ti"}${cierre.dias ? ` · ${cierre.dias} días convalidados` : ""}"` : ""}>${estado}</span>${accCierre}<button class="btn sm" data-act="eqBloque" data-id="${esc(id)}" data-i="${i}">${estado==="Anterior"||estado==="Cerrado" ? "Ver" : "Editar"}</button></div></li>`;
   }).join("");
   return `<div class="card"><div class="row between"><h3>${STAR} Planificaciones</h3><button class="btn ${bl.length ? "" : "pri"} sm" data-act="eqBloque" data-id="${esc(id)}" data-i="${bl.length ? ai : -1}">${bl.length ? "Abrir editor" : "Crear planificación"}</button></div>
       ${bl.length ? `<ul class="eqlist">${lista}</ul>` : `<div class="small muted">Este alumno aún no tiene planificación. En el editor puedes crear el primer bloque, generar un macrociclo o aplicar una plantilla de semana.</div>`}
@@ -2035,7 +2077,8 @@ function vRegistros(){
     </div>`;
   }).join("");
   const dk = `${b.id}|${sel.w}|${sel.d}`; const rg = S.reg[S.cur] || {};
-  const dayInfo = (rg.hechos||{})[dk] || (rg.obs||{})[dk] ? `<div class="card"><div class="row between"><h3>Del alumno</h3>${(rg.hechos||{})[dk] ? `<span class="chip ok">Día hecho ${fmtDate(rg.hechos[dk])}</span>` : ""}</div>${(rg.obs||{})[dk] ? `<div class="fb">${esc(rg.obs[dk])}</div>` : ""}</div>` : "";
+  const cv = diaConvalidado(rg, dk);
+  const dayInfo = (rg.hechos||{})[dk] || (rg.obs||{})[dk] || cv ? `<div class="card"><div class="row between"><h3>Del alumno</h3>${(rg.hechos||{})[dk] ? `<span class="chip ok">Día hecho ${fmtDate(rg.hechos[dk])}</span>` : cv ? `<span class="chip warn">Convalidado ${fmtDate(cv.fecha)} · ${cv.por==="alumno"?"por el alumno":"por la coach"}</span>` : ""}</div>${(rg.obs||{})[dk] ? `<div class="fb">${esc(rg.obs[dk])}</div>` : ""}</div>` : "";
   return alumnoPicker() + syncCard(S.cur) + (nv(S.cur) ? ckCoachCard(S.cur) : "") + `<div class="card">${pickerSel(p, sel, "rv")}</div>` + dayInfo + (cards || `<div class="empty">Este día no tiene ejercicios.</div>`);
 }
 
@@ -2339,6 +2382,19 @@ function vEjercicios(){
   </div>`;
 }
 
+/* ----- Alumno: convalidar y cerrar el bloque para pasar al siguiente ----- */
+function cierreCard(u, p, bi){
+  const bl = p?.bloques || []; const b = bl[bi]; if(!b) return "";
+  const ci = blockCierre(u, b);
+  if(ci) return `<div class="small muted">${STAR} Bloque cerrado el ${fmtDate(ci.fecha)}${ci.dias ? ` · ${ci.dias} día${ci.dias===1?"":"s"} convalidado${ci.dias===1?"":"s"}` : ""}.</div>`;
+  const sig = bl[bi+1]; if(!sig || bi !== activeBlockIdx(p, u) || blockCompleto(u, b)) return "";
+  if(!S.isOwner && !puedeCerrarAlumno(b)) return "";
+  const pend = blockPendientes(u, b).length;
+  const quien = S.isOwner ? "Si el alumno ya terminó este bloque" : "¿Ya terminaste este bloque?";
+  if(S.cierreConf === b.id) return `<div class="banner pk" data-cierre="conf"><span><b>¿Cerrar «${esc(b.nombre||"este bloque")}»?</b> ${pend ? `Los ${pend} día${pend===1?"":"s"} sin registro quedan como convalidados (sin kilos ni RPE).` : ""} Se abre «${esc(sig.nombre||"el siguiente bloque")}».</span><span class="row"><button class="btn sm" data-act="cerrarBloque" data-bi="${bi}">Sí, cerrar bloque</button><button class="btn sm" data-act="cerrarBloqueNo">Cancelar</button></span></div>`;
+  return `<div class="banner" data-cierre="ofrecer"><span>${quien} ${pend ? `${pend===1?"Queda":"Quedan"} ${pend} día${pend===1?"":"s"} sin registrar.` : ""} Puedes convalidarlo y pasar a «${esc(sig.nombre||"el siguiente bloque")}».</span><button class="btn sm" data-act="cerrarBloqueAsk" data-bi="${bi}">Convalidar y cerrar bloque</button></div>`;
+}
+
 /* ----- Alumno: Entrenar ----- */
 function vEntrenar(){
   const u = viewUid(); const p = S.prog[u];
@@ -2349,18 +2405,19 @@ function vEntrenar(){
   const sel = S.av; const b = p.bloques[sel.b]; const dias = b.semanas[sel.w]?.dias || []; const day = dias[sel.d];
   const reg = S.reg[u] || {}; const ent = reg.entradas || {}; const fb = S.fb[u]?.items || {};
   const dk = `${b.id}|${sel.w}|${sel.d}`;
-  const dayDone = i => !!(reg.hechos||{})[`${b.id}|${sel.w}|${i}`] || ((dias[i]?.ejercicios||[]).length && dias[i].ejercicios.every(r => ent[`${b.id}|${sel.w}|${i}|${r.id}`]));
+  const dayDone = i => !!(reg.hechos||{})[`${b.id}|${sel.w}|${i}`] || !!diaConvalidado(reg, `${b.id}|${sel.w}|${i}`) || ((dias[i]?.ejercicios||[]).length && dias[i].ejercicios.every(r => ent[`${b.id}|${sel.w}|${i}|${r.id}`]));
   const tabs = `<div class="daytabs">${dias.map((d,i) => `<button class="daytab" data-act="avDay" data-i="${i}" aria-pressed="${!S.avQ && i===sel.d}">${esc(d.nombre && !/^Día \d+$/.test(d.nombre) ? "Día "+(i+1) : d.nombre || "Día "+(i+1))}${dayDone(i) ? ' <span class="ok">✓</span>' : ""}</button>`).join("")}<button class="daytab" data-act="avQ" aria-pressed="${!!S.avQ}">${nv(u) ? "Calendario" : "Cuestionario"}</button></div>`;
   const weekSel = relW(b) > 1 || p.bloques.length > 1 ? `<details class="small muted"><summary style="cursor:pointer">Ver bloques y semanas</summary><div style="margin-top:8px">${pickerSel(p, sel, "av")}</div></details>` : "";
   const ci = compInfo(p);
   const avisoPrueba = u === PRUEBA_ID ? `<div class="banner pk"><span><b>Modo prueba.</b> Al tocar «Listo» en el resumen, la sesión vuelve a empezar. La semana 1 queda como historial.</span><button class="btn sm" data-act="pruebaRepetir">Empezar de nuevo</button></div>` : "";
   const head = avisoPrueba + `<div class="row between"><div><h2>${esc(b.nombre)}</h2><div class="small muted">Semana ${sel.w+1} de ${b.semanas.length}${b.semanas[sel.w]?.micro ? " · "+esc(b.semanas[sel.w].micro) : ""}${day?.nombre ? " · "+esc(day.nombre) : ""}</div></div>${ci && ci.semanas >= 0 ? `<span class="chip pk">${esc(ci.nombre||"Competencia")} · faltan ${ci.semanas} sem</span>` : ""}</div>
     ${relW(b) < b.semanas.length ? `<div class="small muted">${relW(b)+1 === b.semanas.length ? "La semana "+b.semanas.length+" la libera" : "Las semanas "+(relW(b)+1)+" a "+b.semanas.length+" las libera"} tu coach más adelante.</div>` : ""}`;
+  const head2 = head + cierreCard(u, p, sel.b);
   const modoSel = `<div class="modesel" role="tablist" aria-label="Modo de entrenar"><button class="modeb" data-act="modo" data-v="guiado" aria-pressed="${getModo()==="guiado"}">Guiado</button><button class="modeb" data-act="modo" data-v="planilla" aria-pressed="${getModo()==="planilla"}">Planilla</button></div>`;
-  if(S.avQ) return pagoBanner(p) + head + tabs + (nv(u) ? "" : cuestCard(u)) + testiCard(u, p) + calCard(u, p);
+  if(S.avQ) return pagoBanner(p) + head2 + tabs + (nv(u) ? "" : cuestCard(u)) + testiCard(u, p) + calCard(u, p);
   if(!S.modoElegido && S.av && gdLoad(`${b.id}|${S.av.w}|${S.av.d}`)){ S.modoElegido = true; S.modo = "guiado"; }
-  if(!S.modoElegido) return pagoBanner(p) + head + (nv(u) ? "" : accesosCard(u)) + modoChooser();
-  if(getModo() === "guiado") return pagoBanner(p) + head + (nv(u) ? "" : accesosCard(u)) + modoSel + tabs + vGuiado() + weekSel;
+  if(!S.modoElegido) return pagoBanner(p) + head2 + (nv(u) ? "" : accesosCard(u)) + modoChooser();
+  if(getModo() === "guiado") return pagoBanner(p) + head2 + (nv(u) ? "" : accesosCard(u)) + modoSel + tabs + vGuiado() + weekSel;
   // Agrupar superseries: un ejercicio con "ss" se une al siguiente
   const rows = day?.ejercicios || []; const groups = []; let cur = null;
   rows.forEach((r,i) => { if(cur){ cur.push(r); if(!r.ss){ groups.push(cur); cur = null; } } else if(r.ss && i < rows.length-1){ cur = [r]; } else groups.push([r]); });
@@ -2430,7 +2487,7 @@ function vEntrenar(){
     ${rpegCardPl(u, dk)}
     ${weekSel}
   </div>`;
-  return `${pagoBanner(p)}${head}${nv(u) ? "" : accesosCard(u)}${modoSel}${tabs}${ckCardPl(u, dk)}<div class="ent"><div style="display:flex;flex-direction:column;gap:10px">${html || `<div class="empty">Este día no tiene ejercicios.</div>`}</div>${side}</div>${calCard(u, p)}`;
+  return `${pagoBanner(p)}${head2}${nv(u) ? "" : accesosCard(u)}${modoSel}${tabs}${ckCardPl(u, dk)}<div class="ent"><div style="display:flex;flex-direction:column;gap:10px">${html || `<div class="empty">Este día no tiene ejercicios.</div>`}</div>${side}</div>${calCard(u, p)}`;
 }
 const fmtNum = x => String(x).replace(".", ",");
 
@@ -2608,6 +2665,12 @@ function markDirty(){ S.dirty = true; }
 
 /* ---------- Acciones ---------- */
 const ACT = {
+  cerrarBloqueAsk: d => { const u = viewUid(); const b = S.prog[u]?.bloques?.[+d.bi]; if(b){ S.cierreConf = b.id; render(); } },
+  cerrarBloqueNo: () => { S.cierreConf = null; render(); },
+  cerrarBloque: async d => { const u = viewUid(); S.cierreConf = null; if(await cerrarBloque(u, +d.bi, S.isOwner ? "coach" : "alumno")) render(); },
+  eqCerrar: async d => { if(S.eqCierreConf !== d.id+"|"+d.i){ S.eqCierreConf = d.id+"|"+d.i; render(); return; } S.eqCierreConf = null; if(await cerrarBloque(d.id, +d.i, "coach")) render(); },
+  eqCerrarNo: () => { S.eqCierreConf = null; render(); },
+  eqReabrir: async d => { if(await reabrirBloque(d.id, +d.i)) render(); },
   backoff: d => { const r = curWeek().dias[+d.d].ejercicios[+d.e]; const l = r.series[r.series.length-1] || {n:3,reps:5,t:"RPE",v:8};
     const v = l.t==="RPE" ? Math.max(6,(+l.v||8)-1) : l.t==="RIR" ? (+l.v||2)+1 : Math.max(50,(+l.v||80)-10);
     r.series.push({n:2, reps:(+l.reps||5)+2, t:l.t, v}); markDirty(); render(); toast("Back off: 2 series más livianas."); },
