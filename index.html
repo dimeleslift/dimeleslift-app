@@ -194,6 +194,10 @@ input,select,textarea{border-radius:12px}
 .btn.pill{border-radius:999px;padding:10px 18px}
 .sechead{font-family:var(--display);font-weight:800;text-transform:uppercase;letter-spacing:.06em;font-size:.85rem;color:var(--acc);margin:8px 2px -2px}
 /* Selector Guiado / Planilla */
+.semnav{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px}
+.semnav-c{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0}
+.semnav-b{font-size:1.3rem;min-width:44px}
+.semnav-b[disabled]{opacity:.3}
 .modesel{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px;gap:4px;align-self:flex-start}
 .modeb{border:0;background:none;color:var(--muted);font-weight:800;padding:8px 18px;border-radius:999px;cursor:pointer;font-family:var(--display);text-transform:uppercase;letter-spacing:.03em}
 .modeb[aria-pressed="true"]{background:var(--acc);color:#000000}
@@ -2411,6 +2415,25 @@ function cierreCard(u, p, bi){
 }
 
 /* ----- Alumno: Entrenar ----- */
+/* ----- Navegación entre semanas y bloques (alumno y «Ver como alumno»), dic 2026 -----
+   Recorre todas las semanas liberadas de todos los bloques, en orden. Las semanas futuras se pueden mirar
+   (vista previa) y se marca desde cuándo empiezan. */
+function semanasNav(p){ const out = []; (p?.bloques||[]).forEach((b,bi) => { for(let w = 0; w < relW(b); w++) out.push({b:bi, w}); }); return out; }
+function inicioSemana(b, w){ return b?.inicio ? addDays(b.inicio, w*7) : null; }
+function semNavHtml(p, sel){
+  const lista = semanasNav(p); if(lista.length < 2) return "";
+  const k = lista.findIndex(x => x.b === sel.b && x.w === sel.w);
+  const b = p.bloques[sel.b]; const ini = inicioSemana(b, sel.w); const fin = ini ? addDays(ini, 6) : null;
+  const hoy = initSel(p, null); const esHoy = hoy.b === sel.b && hoy.w === sel.w;
+  const futura = ini && ini > TODAY; const pasada = fin && fin < TODAY;
+  const etiqueta = esHoy ? "Semana actual" : futura ? "Próxima · empieza el "+fmtDate(ini) : pasada ? "Semana anterior" : "";
+  return `<div class="semnav">
+    <button class="btn pill ghost semnav-b" data-act="semMover" data-v="-1" ${k <= 0 ? "disabled" : ""} aria-label="Semana anterior">‹</button>
+    <div class="semnav-c"><b>${esc(b.nombre)} · Semana ${sel.w+1}</b><span class="small muted">${ini ? fmtDate(ini)+" al "+fmtDate(fin) : ""}${etiqueta ? (ini ? " · " : "")+etiqueta : ""}</span>
+      ${esHoy ? "" : `<button class="btn sm pill ghost" data-act="semHoy">Volver a la semana actual</button>`}</div>
+    <button class="btn pill ghost semnav-b" data-act="semMover" data-v="1" ${k < 0 || k >= lista.length - 1 ? "disabled" : ""} aria-label="Semana siguiente">›</button>
+  </div>${futura ? `<div class="gd-aviso">Vista previa: esta semana todavía no empieza (parte el ${fmtDate(ini)}). Puedes revisar lo que viene.</div>` : ""}`;
+}
 function vEntrenar(){
   const u = viewUid(); const p = S.prog[u];
   if(!p?.bloques?.length) return `<div class="card"><h2>Tu programa está en camino</h2><p class="muted">Cuando tu coach publique tu primer bloque aparecerá aquí.</p></div>`;
@@ -2427,7 +2450,7 @@ function vEntrenar(){
   const avisoPrueba = u === PRUEBA_ID ? `<div class="banner pk"><span><b>Modo prueba.</b> Al tocar «Listo» en el resumen, la sesión vuelve a empezar. La semana 1 queda como historial.</span><button class="btn sm" data-act="pruebaRepetir">Empezar de nuevo</button></div>` : "";
   const head = avisoPrueba + `<div class="row between"><div><h2>${esc(b.nombre)}</h2><div class="small muted">Semana ${sel.w+1} de ${b.semanas.length}${b.semanas[sel.w]?.micro ? " · "+esc(b.semanas[sel.w].micro) : ""}${day?.nombre ? " · "+esc(day.nombre) : ""}</div></div>${ci && ci.semanas >= 0 ? `<span class="chip pk">${esc(ci.nombre||"Competencia")} · faltan ${ci.semanas} sem</span>` : ""}</div>
     ${relW(b) < b.semanas.length ? `<div class="small muted">${relW(b)+1 === b.semanas.length ? "La semana "+b.semanas.length+" la libera" : "Las semanas "+(relW(b)+1)+" a "+b.semanas.length+" las libera"} tu coach más adelante.</div>` : ""}`;
-  const head2 = head + cierreCard(u, p, sel.b);
+  const head2 = head + semNavHtml(p, sel) + cierreCard(u, p, sel.b);
   const modoSel = `<div class="modesel" role="tablist" aria-label="Modo de entrenar"><button class="modeb" data-act="modo" data-v="guiado" aria-pressed="${getModo()==="guiado"}">Guiado</button><button class="modeb" data-act="modo" data-v="planilla" aria-pressed="${getModo()==="planilla"}">Planilla</button></div>`;
   if(S.avQ) return pagoBanner(p) + head2 + tabs + (nv(u) ? "" : cuestCard(u)) + testiCard(u, p) + calCard(u, p);
   if(!S.modoElegido && S.av && gdLoad(`${b.id}|${S.av.w}|${S.av.d}`)){ S.modoElegido = true; S.modo = "guiado"; }
@@ -2732,6 +2755,10 @@ const ACT = {
       toast((__r && __r.modo === "recuperacion" ? "Ya tenía cuenta: le llegó el correo para crear o cambiar su contraseña a " : "Acceso enviado a ")+correo+".");
     }catch(e){ const c = e?.code; toast(c === "no_coach" ? "Solo la coach puede enviar el acceso. Entra con hola@dimeleslift.com." : c === "correo" ? "Revisa el correo del alumno." : "No se pudo enviar el acceso"+(e?.message ? ": "+e.message : ".")+" Intenta de nuevo.", true); }
     finally{ S.enviando = false; render(); } },
+  semMover: d => { const u = viewUid(); const p = S.prog[u]; if(!p || !S.av) return; const lista = semanasNav(p);
+    const k = lista.findIndex(x => x.b === S.av.b && x.w === S.av.w); const nx = lista[k + (+d.v)]; if(!nx) return;
+    S.av = {...S.av, b:nx.b, w:nx.w, d:0}; S.avQ = false; render(); window.scrollTo(0,0); },
+  semHoy: () => { S.av = null; S.avQ = false; render(); window.scrollTo(0,0); },
   verAlumno: d => { S.cur = d.id; S.role = "alumno"; S.tab = "inicio"; S.av = null; render(); },
   volverCoach: () => { S.role = "coach"; S.tab = "equipo"; render(); },
   createProgram: () => { S.draft = {...(S.draft||{}), bloques:[{id:uid36("b"), nombre:"Bloque 1", objetivo:"", inicio:nextMonday(), semanas:[emptyWeek(),emptyWeek(),emptyWeek(),emptyWeek()]}]}; S.draftUid = S.cur; S.ed = {b:0,w:0}; markDirty(); render(); },
