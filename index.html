@@ -251,6 +251,21 @@ input,select,textarea{border-radius:12px}
 .gd-ind{display:flex;flex-direction:column;align-items:center;gap:2px;background:var(--panel2);border-radius:14px;padding:10px}
 .gd-ind b{font-size:1.3rem}
 .gd-aviso{background:var(--panel2);border-left:4px solid var(--acc);border-radius:12px;padding:10px 12px;font-weight:700;font-size:.92rem}
+/* Test SBD: elección guiada del 2.º y 3.º intento */
+.int-card{display:flex;flex-direction:column;gap:10px;background:var(--panel2);border:1px solid var(--line, rgba(127,127,127,.25));border-radius:14px;padding:12px;text-align:left;margin:6px 0}
+.int-q{display:flex;flex-direction:column;gap:6px}
+.int-q .btn[aria-pressed=true]{background:var(--acc);color:#000;border-color:var(--acc)}
+.int-regla{display:flex;flex-direction:column;gap:4px;border-left:4px solid var(--acc);padding:6px 10px;border-radius:8px;background:var(--panel)}
+.int-ops{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.int-op{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px;border-radius:12px;border:1px solid var(--line, rgba(127,127,127,.3));background:var(--panel);color:inherit;font:inherit;cursor:pointer;text-align:left}
+.int-op.rec{border:2px solid var(--acc)}
+.int-op.sel{outline:2px dashed var(--pink, #e64b8b);outline-offset:2px}
+.int-op b{font-size:1.15rem}
+.int-op-t{font-weight:700;font-size:.9rem}
+.int-rec{display:inline-block;background:var(--acc);color:#000;border-radius:999px;padding:1px 8px;font-size:.72rem;font-weight:800;margin-left:4px}
+.int-conf{display:flex;flex-direction:column;gap:6px;border:2px solid var(--pink, #e64b8b);border-radius:12px;padding:10px}
+.lset-int{grid-column:1/-1}
+.int-elegido{color:var(--acc);font-weight:700;margin:4px 0 0}
 .charttip{position:fixed;z-index:9000;display:none;max-width:320px;background:#141414;color:#F4F1EC;border:1px solid #2A2A2A;border-radius:12px;padding:10px 12px;font-size:.82rem;line-height:1.45;white-space:pre-line;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .tipdot{cursor:pointer}
 svg circle:not(.tipdot),svg text,svg polyline{pointer-events:none}
@@ -915,7 +930,7 @@ function entries(uid){
     const pl = planRpes(uid, e, k.split("|")[3]);
     let best = 0, top = null;
     (e.sets||[]).forEach((s,i) => {
-      if(s.hecho === false) return;
+      if(s.hecho === false || s.valido === false) return; // un intento nulo no cuenta como marca
       // Sin RPE anotado la serie se toma como al fallo (RPE 10): es el mínimo garantizado, nunca infla el RM.
       // El RPE planificado solo se muestra como referencia en el tooltip.
       const real = numOrNull(s.rpe), plan = pl[i] ?? pl[pl.length-1] ?? null;
@@ -956,8 +971,8 @@ function realMarks(uid){
     const dia = tipoDia(e); const esComp = /compet/i.test(dia?.tipo || "") || /competencia/i.test(dia?.nombre || "");
     (e.sets||[]).forEach((s,i) => {
       const kg = +s.peso||0, r = +s.reps||0; if(!kg || !r) return;
-      if(esComp){ const c = comps[e.fecha] ||= {fecha:e.fecha, nombre: dia?.nombre || "Competencia", S:[], B:[], D:[]}; c[L].push({kg, ok: s.hecho !== false}); }
-      if(s.hecho === false) return;
+      if(esComp){ const c = comps[e.fecha] ||= {fecha:e.fecha, nombre: dia?.nombre || "Competencia", S:[], B:[], D:[]}; c[L].push({kg, ok: s.hecho !== false && s.valido !== false}); }
+      if(s.hecho === false || s.valido === false) return; // un intento nulo no cuenta como marca
       const x = {kg, reps:r, rpe:numOrNull(s.rpe), fecha:e.fecha, comp:esComp};
       if(!out[L] || kg > out[L].kg || (kg === out[L].kg && r > out[L].reps)) out[L] = x;
       if(r === 1 && (!single[L] || kg > single[L].kg)) single[L] = x;
@@ -2430,8 +2445,7 @@ function vEntrenar(){
       if(esMarca(r)) return `<div class="exc mkrow">${marcaHtml(u, dk, r)}</div>`;
       const key = `${dk}|${r.id}`; const saved = ent[key];
       const plan = []; r.series.forEach(gr => { for(let i=0;i<(+gr.n||0);i++) plan.push(gr); });
-      const draft = S.logDraft[key] || (S.logDraft[key] = plan.map((gr,i) => ({peso: saved?.sets?.[i]?.peso ?? "", reps: saved?.sets?.[i]?.reps ?? "", rpe: saved?.sets?.[i]?.rpe ?? "", hecho: !!(saved?.sets?.[i]?.hecho ?? (saved && saved.sets?.[i]))})));
-      while(draft.length < plan.length) draft.push({peso:"",reps:"",rpe:"",hecho:false});
+      const draft = draftDe(key, r, ent);
       const nDone = draft.filter(s => s.hecho).length; const tot = Math.max(plan.length, draft.length);
       if(firstOpen === null && nDone < tot) firstOpen = key;
       const open = S.openEj[key] ?? (key === firstOpen);
@@ -2440,8 +2454,10 @@ function vEntrenar(){
       const tUni = plan.length && plan.every(x => esTiempo(r, x)) ? unidadDe(r, plan[0]) : null;
       const resumen = tUni ? `${tot} × ${rng(reps) || "?"} ${uLbl(tUni)}` : `${tot} × ${rng(reps) || "?"} reps${ints.length ? " · "+tt+" "+rng(ints) : ""}${r.series.some(x => x.ty) ? " · "+[...new Set(r.series.map(x => x.ty).filter(Boolean))].join(", ") : ""}`;
       const nowI = draft.findIndex(s => !s.hecho);
-      const setRows = draft.map((s,i) => { const gr = plan[i] || r.series[r.series.length-1]; const sg = suggestion(u, r.ej, gr);
-        return `<div class="lset ${i===nowI ? "now" : ""} ${s.hecho ? "done" : ""}">
+      const setRows = draft.map((s,i) => { const gr = plan[i] || r.series[r.series.length-1]; const sg = esIntentos(r) ? kgPlanSerie(r, gr, i, draft) : (kgPlanSerie(r, gr, i, draft) ?? suggestion(u, r.ej, gr));
+        if(intentoPendiente(r, draft, i)) return `<div class="lset-int">${intentoHtml(r, key, draft, i)}</div>`;
+        if(esIntentos(r) && s.eleccion?.arrastre) return "";
+        return `${esIntentos(r) && s.eleccion ? `<div class="small int-elegido">${i+1}.º intento: ${esc(eleccionTxt(s.eleccion))}</div>` : ""}<div class="lset ${i===nowI ? "now" : ""} ${s.hecho ? "done" : ""}">
           <button class="chk" data-act="chkSet" data-k="${esc(key)}" data-i="${i}" data-ej="${esc(r.ej)}" aria-pressed="${!!s.hecho}" aria-label="Marcar serie ${i+1} como hecha">${s.hecho ? "✓" : ""}</button>
           <span class="num">${i+1}${i===nowI ? '<span class="nowtag">AHORA</span>' : ""}${gr?.ty ? `<div class="small" style="color:var(--pink)">${esc(gr.ty)}</div>` : ""}</span>
           <input type="text" inputmode="decimal" placeholder="${sg ? fmtKg(sg) : "kg"}" value="${esc(s.peso)}" data-log="${esc(key)}|${i}|peso" aria-label="Peso serie ${i+1}">
@@ -2507,7 +2523,8 @@ async function saveEntry(k, ej, silent){
   const plan = fila ? planDe(fila) : [];
   const sets = (S.logDraft[k]||[]).map((s, i) => ({
     peso: numOrNull(s.peso), reps: numOrNull(s.reps), rpe: numOrNull(s.rpe), hecho: !!s.hecho,
-    unidad: fila ? unidadDe(fila, plan[i] || plan[plan.length - 1]) : undefined
+    unidad: fila ? unidadDe(fila, plan[i] || plan[plan.length - 1]) : undefined,
+    ...(s.valido === true || s.valido === false ? {valido: s.valido} : {}), ...(s.eleccion ? {eleccion: s.eleccion} : {})
   })).filter(s => s.reps != null);
   const entradas = {...(S.reg[u]?.entradas||{})};
   if(!sets.length){ if(silent){ delete entradas[k]; await write("registros/"+u, {...(S.reg[u]||{}), entradas}, null, {include: [["entradas", k]]}); render(); return; } if(!silent) toast("Registra al menos una serie con repeticiones.", true); render(); return; }
@@ -3057,16 +3074,92 @@ function uLbl(u){ return u === "s" ? "s" : u === "min" ? "min" : "reps"; }
 function planDe(r){ const plan = []; (r.series||[]).forEach(gr => { for(let i=0;i<(+gr.n||0);i++) plan.push(gr); }); return plan; }
 function draftDe(key, r, ent){
   const saved = ent[key]; const plan = planDe(r);
-  const d = S.logDraft[key] || (S.logDraft[key] = plan.map((gr,i) => ({peso: saved?.sets?.[i]?.peso ?? "", reps: saved?.sets?.[i]?.reps ?? "", rpe: saved?.sets?.[i]?.rpe ?? "", hecho: !!(saved?.sets?.[i]?.hecho ?? (saved && saved.sets?.[i]))})));
-  while(d.length < plan.length) d.push({peso:"",reps:"",rpe:"",hecho:false});
+  const d = S.logDraft[key] || (S.logDraft[key] = plan.map((gr,i) => setDeDraft(saved?.sets?.[i], saved, r, gr, i)));
+  while(d.length < plan.length) d.push(setDeDraft(null, null, r, plan[d.length], d.length));
   return d;
+}
+/* ----- Test SBD: aproximaciones con carga fija e intentos con elección A/B (dic 2026) -----
+   Fila de aproximaciones: cada serie trae su carga en gr.kg.
+   Fila de intentos: r.intentos = {abre, A:[2º,3º], B:[2º,3º]}. El 1.º intento es fijo; el 2.º y el 3.º
+   los propone la app según la validez y el RPE del intento anterior, y el alumno los confirma. */
+function setDeDraft(sv, saved, r, gr, i){
+  const x = {peso: sv?.peso ?? "", reps: sv?.reps ?? "", rpe: sv?.rpe ?? "", hecho: !!(sv?.hecho ?? (saved && sv))};
+  if(sv?.valido === false || sv?.valido === true) x.valido = sv.valido;
+  if(sv?.eleccion) x.eleccion = sv.eleccion;
+  if(x.peso === "" && !x.hecho){ const kp = kgInicial(r, gr, i); if(kp) x.peso = String(kp); }
+  return x;
+}
+function kgInicial(r, gr, i){
+  if(r?.intentos) return i === 0 && kilosValidos(r.intentos.abre) ? +r.intentos.abre : null;
+  return kilosValidos(gr?.kg) ? +gr.kg : null;
+}
+function kgPlanSerie(r, gr, i, draft){
+  if(r?.intentos){ if(i === 0) return kgInicial(r, gr, 0); const el = draft?.[i]?.eleccion; return el && el.op !== "cerrar" && kilosValidos(el.kg) ? +el.kg : null; }
+  return kgInicial(r, gr, i);
+}
+function esIntentos(r){ return !!(r?.intentos && kilosValidos(r.intentos.abre)); }
+function esAprox(r){ return r?.tipoFila === "aproximaciones"; }
+// Regla de la coach: válido y RPE ≤ 8 → B · RPE 9 → A · RPE 10 o nulo → repetir la carga o cerrar
+function recIntento(prev){
+  if(!prev?.hecho) return null;
+  if(prev.valido === false) return "repetir";
+  if(prev.valido !== true) return null;
+  const rpe = numOrNull(prev.rpe); if(rpe == null) return null;
+  return rpe <= 8 ? "B" : rpe < 10 ? "A" : "repetir";
+}
+function intentoPendiente(r, draft, i){ return esIntentos(r) && i >= 1 && i < planDe(r).length && !!draft?.[i-1]?.hecho && !draft?.[i]?.eleccion; }
+function opcionesIntento(r, draft, i){
+  const prevKg = numOrNull(draft?.[i-1]?.peso);
+  return [["A", numOrNull(r.intentos.A?.[i-1]), "Conservadora"], ["B", numOrNull(r.intentos.B?.[i-1]), "Agresiva"], ["repetir", prevKg, "Repetir la carga"], ["cerrar", null, i === 1 ? "No hacer más intentos" : "No hacer el 3.º intento"]]
+    .filter(([op, kg]) => op === "cerrar" || kilosValidos(kg));
+}
+const OP_LBL = {A:"Opción A", B:"Opción B", repetir:"Repetir la carga", cerrar:"Cerrar aquí"};
+const opMin = op => ({A:"la opción A", B:"la opción B", repetir:"repetir la carga", cerrar:"cerrar aquí"})[op] || op;
+function motivoIntento(rec, prev){
+  const rpe = numOrNull(prev?.rpe);
+  if(prev?.valido === false) return "el intento anterior fue nulo: lo más seguro es repetir la carga (o cerrar ahí)";
+  if(rec === "B") return `el intento anterior fue válido y salió a RPE ${fmtNum(rpe)} (8 o menos): hay margen para la opción agresiva`;
+  if(rec === "A") return `el intento anterior salió a RPE ${fmtNum(rpe)}: conviene la opción conservadora`;
+  return `el intento anterior salió a RPE ${fmtNum(rpe)} (al límite): repite la carga o cierra ahí`;
+}
+function intentoHtml(r, key, draft, i){
+  const prev = draft[i-1] || {}; const kgPrev = numOrNull(prev.peso); const rec = recIntento(prev);
+  const conf = S.intConf && S.intConf.key === key && S.intConf.i === i ? S.intConf.op : null;
+  const ops = opcionesIntento(r, draft, i);
+  const vb = (v, txt) => `<button class="btn sm pill ${prev.valido === v ? "" : "ghost"}" data-act="intValido" data-k="${esc(key)}" data-i="${i-1}" data-v="${v ? 1 : 0}" aria-pressed="${prev.valido === v}">${txt}</button>`;
+  const opBtn = ([op, kg, sub]) => `<button class="int-op ${op === rec ? "rec" : ""} ${conf === op ? "sel" : ""}" data-act="intElegir" data-k="${esc(key)}" data-i="${i}" data-op="${op}">
+      <span class="int-op-t">${OP_LBL[op]}${op === rec ? ` <span class="int-rec">Recomendado</span>` : ""}</span>
+      <b>${kg != null ? fmtKg(kg)+" kg" : "—"}</b><span class="small muted">${sub}</span></button>`;
+  return `<div class="int-card" data-int="${esc(key)}|${i}">
+    <div class="gd-kicker">Elige tu ${i+1}.º intento</div>
+    <div class="small">Tu ${i}.º intento: <b>${kgPrev != null ? fmtKg(kgPrev)+" kg" : "—"}</b>${numOrNull(prev.rpe) != null ? ` · RPE <b>${fmtNum(prev.rpe)}</b>` : ""}</div>
+    <div class="int-q"><span class="small">¿Fue válido? (profundidad, pausa, bloqueo y comandos)</span><div class="row">${vb(true, "Sí, válido")}${vb(false, "No, nulo")}</div></div>
+    ${rec ? `<div class="int-regla"><b>Te recomiendo: ${OP_LBL[rec]}${rec !== "cerrar" ? "" : ""}</b><span class="small">Porque ${esc(motivoIntento(rec, prev))}.</span><span class="small muted">Regla de tu coach: B si fue válido a RPE 8 o menos · A si fue RPE 9 · RPE 10 o nulo → repetir o cerrar.</span></div>
+      <div class="int-ops">${ops.map(opBtn).join("")}</div>
+      ${conf && conf !== rec ? `<div class="int-conf"><b>Ojo: te estás saliendo de la recomendación.</b><span class="small">La regla dice ${OP_LBL[rec]} porque ${esc(motivoIntento(rec, prev))}. Si igual quieres ${opMin(conf)}${(() => { const o = ops.find(x => x[0] === conf); return o?.[1] != null ? " ("+fmtKg(o[1])+" kg)" : ""; })()}, confírmalo. Quedará anotado para tu coach.</span>
+        <div class="row"><button class="btn sm pill" data-act="intConfirmar" data-k="${esc(key)}" data-i="${i}" data-op="${conf}">${conf === "cerrar" ? "Sí, cierro aquí" : conf === "repetir" ? "Sí, repito la carga" : "Sí, voy con "+opMin(conf)}</button><button class="btn sm pill ghost" data-act="intCancelar">Volver a la recomendación</button></div></div>` : ""}`
+      : `<div class="small muted">Responde si el intento fue válido para ver qué te recomiendo.</div>`}
+  </div>`;
+}
+function eleccionTxt(el){ if(!el) return ""; return el.op === "cerrar" ? "Cerró ahí" : `${OP_LBL[el.op]}${el.kg != null ? " · "+fmtKg(el.kg)+" kg" : ""}${el.desvio ? " · se salió de la recomendación ("+OP_LBL[el.rec]+")" : ""}`; }
+async function elegirIntento(key, i, op){
+  const u = viewUid(); const {r} = filaDe(u, key); if(!r || !esIntentos(r)) return;
+  const draft = draftDe(key, r, S.reg[u]?.entradas || {}); const prev = draft[i-1]; const rec = recIntento(prev); if(!rec) return toast("Primero indica si el intento anterior fue válido.", true);
+  const o = opcionesIntento(r, draft, i).find(x => x[0] === op); if(!o) return;
+  const el = {op, kg: o[1], rec, rpePrev: numOrNull(prev.rpe), validoPrev: prev.valido, desvio: op !== rec, ts: new Date().toISOString()};
+  if(op === "cerrar"){ for(let j = i; j < draft.length; j++) draft[j] = {peso:"", reps:"0", rpe:"", hecho:true, eleccion: j === i ? el : {...el, arrastre:true}}; }
+  else draft[i] = {...draft[i], peso: String(o[1]), eleccion: el};
+  S.intConf = null;
+  const g = S.gd; if(g && g.fase === "descanso" && op === "cerrar"){ const c = gdCtx(); if(c) gdIrSiguiente(c, g); gdSave(); }
+  if(g && g.cur && g.cur.key === key && g.cur.i === i) g.cur = null;
+  render(); await saveEntry(key, r.ej, true);
 }
 // Último peso que el alumno anotó en este ejercicio (sesiones anteriores, no la de hoy)
 function ultimoPeso(u, ej, keyHoy){
   let best = null;
   for(const [k,e] of Object.entries(S.reg[u]?.entradas || {})){
     if(e.ej !== ej || k === keyHoy) continue;
-    const sets = (e.sets||[]).filter(x => x.hecho !== false && numOrNull(x.peso));
+    const sets = (e.sets||[]).filter(x => x.hecho !== false && x.valido !== false && numOrNull(x.peso));
     if(!sets.length) continue;
     const top = sets.reduce((m,x) => +x.peso > +m.peso ? x : m, sets[0]);
     if(!best || (e.fecha||"") > best.fecha) best = {peso:+top.peso, reps:top.reps, fecha:e.fecha||""};
@@ -3122,8 +3215,12 @@ function barraSvg(valor){
   return `<svg class="gd-bar" viewBox="0 0 300 80" aria-hidden="true"><rect x="2" y="37" width="296" height="6" rx="3" fill="#888"/>${dibujo}</svg><div class="small">Barra de 20 kg · Por lado: ${piezas.join(" · ")}</div>`;
 }
 
-function cargaProximaSerie(u, r, gr, anterior, borrador){
+function cargaProximaSerie(u, r, gr, anterior, borrador, i, draft){
   if(!gr || !requiereKilos(r, gr)) return null;
+  if(i != null){ const kp = kgPlanSerie(r, gr, i, draft);
+    if(esIntentos(r) && !kilosValidos(kp)) return null; // el 2.º y 3.º intento no se sugieren: se eligen
+    if(kilosValidos(kp)){ const ed = numOrNull(borrador?.peso); const kg = kilosValidos(ed) ? ed : kp;
+      return {kg, titulo: esIntentos(r) ? (i === 0 ? "Tu 1.º intento (apertura)" : `Tu ${i+1}.º intento · ${OP_LBL[draft?.[i]?.eleccion?.op] || ""}`) : esAprox(r) ? `Aproximación ${i+1}` : "Carga planificada por tu coach"}; } }
   const kg = numOrNull(anterior?.peso);
   const rpe = numOrNull(anterior?.rpe);
   const objetivo = rpeOf(gr);
@@ -3180,28 +3277,32 @@ function vGuiado(){
   const r = main[g.idx]; const key = `${dk}|${r.id}`; const plan = planDe(r); const draft = draftDe(key, r, ent);
   const si = draft.findIndex(s => !s.hecho); const sIdx = si < 0 ? plan.length : si;
   const sig = main[g.idx+1];
-  const proximaCarga = g.fase !== "siguiente" ? cargaProximaSerie(u, r, plan[sIdx], draft[sIdx-1], draft[sIdx]) : null;
+  const proximaCarga = g.fase !== "siguiente" ? cargaProximaSerie(u, r, plan[sIdx], draft[sIdx-1], draft[sIdx], sIdx, draft) : null;
+  const pendiente = intentoPendiente(r, draft, sIdx);
   if(g.fase === "descanso" || g.fase === "siguiente"){
     const left = Math.max(0, (g.restEnd - Date.now())/1000);
     const nxt = g.fase === "siguiente" ? sig : r;
     return `<div class="gd card gd-rest">
       <div class="gd-kicker">${g.fase === "siguiente" ? "Ejercicio terminado ✓" : "Descanso"}</div>
       <div class="gd-clock ${left <= 0 ? "done" : ""}" id="gdt">${left > 0 ? fmtSeg(left) : "¡Vamos!"}</div>
-      <div class="row" style="justify-content:center"><button class="btn pill" data-act="gdMas30">+30 s</button><button class="btn pill ghost" data-act="gdGo">Saltar</button></div>
+      <div class="row" style="justify-content:center"><button class="btn pill" data-act="gdMas30">+30 s</button>${g.fase === "descanso" && pendiente ? "" : `<button class="btn pill ghost" data-act="gdGo">Saltar</button>`}</div>
       ${g.fase === "siguiente" && descargar(r, draft) ? `<div class="gd-aviso">¡No olvides descargar la máquina y ordenar los implementos utilizados!</div>` : ""}
       ${nv(u) ? msgHtml(g.fase === "siguiente" ? msgDe("mot", u, dk, "sig"+g.idx) : msgDe(sIdx % 2 ? "edu" : "mot", u, dk, "des"+g.idx+"-"+sIdx), g.idx + sIdx) : ""}
-      <div class="gd-next"><span class="small muted">${g.fase === "siguiente" ? "Siguiente" : "Ahora"}</span><b>${esc(nxt ? ejName(nxt.ej) : "Cierre de la sesión")}</b>${g.fase === "descanso" ? `<span class="small muted">Serie ${Math.min(sIdx+1, plan.length)} de ${plan.length}</span>` : ""}
+      <div class="gd-next"><span class="small muted">${g.fase === "siguiente" ? "Siguiente" : "Ahora"}</span><b>${esc(nxt ? ejName(nxt.ej) : "Cierre de la sesión")}</b>${g.fase === "descanso" ? `<span class="small muted">${esIntentos(r) ? "Intento" : esAprox(r) ? "Aproximación" : "Serie"} ${Math.min(sIdx+1, plan.length)} de ${plan.length}</span>` : ""}
       ${g.fase === "descanso" && proximaCarga ? `<span class="small">${proximaCarga.titulo}</span><b style="color:var(--acc)">${fmtKg(proximaCarga.kg)} kg${esMancuerna(r.ej) ? " por mancuerna" : ""}</b>${esBarra(r.ej) ? barraSvg(proximaCarga.kg) : ""}` : ""}
       ${g.fase === "siguiente" && nxt ? (() => { const ci = cargaInfo(u, nxt, planDe(nxt)[0], `${dk}|${nxt.id}`); const kgU = esMancuerna(nxt.ej) ? " kg c/u" : " kg";
         if(nv(u)){ const mm = requiereKilos(nxt, planDe(nxt)[0]) && !esTiempo(nxt, planDe(nxt)[0]) ? mejorMarca(u, nxt.ej, `${dk}|${nxt.id}`) : null; const sg2 = ci?.sg;
           return mm || sg2 ? `<span class="small">${mm ? `Tu mejor marca: <b>${fmtKg(mm.peso)}${kgU} × ${mm.reps}</b>` : "Sin marcas anteriores"}${sg2 ? ` · Sugerencia de tu coach: <b style="color:var(--acc)">${fmtKg(sg2)}${kgU}</b>` : ""}</span>` : ""; }
         return ci ? `<span class="small">${ci.ult ? `Última vez: <b>${fmtKg(ci.ult.peso)}${kgU}</b>` : "Sin registros anteriores"}${ci.sg ? ` · Sugerido: <b style="color:var(--acc)">${fmtKg(ci.sg)}${kgU}</b>` : ""}</span>` : ""; })() : ""}</div>
-      <button class="gd-cta" data-act="gdGo">${g.fase === "siguiente" ? (nxt ? "Siguiente: "+esc(ejName(nxt.ej)) : "Ir al cierre") : "Empezar la serie"}</button>
+      ${g.fase === "descanso" && pendiente ? intentoHtml(r, key, draft, sIdx) : ""}
+      <button class="gd-cta" data-act="gdGo" ${g.fase === "descanso" && pendiente ? "disabled" : ""}>${g.fase === "siguiente" ? (nxt ? "Siguiente: "+esc(ejName(nxt.ej)) : "Ir al cierre") : pendiente ? "Elige tu intento para continuar" : esIntentos(r) ? "Ir al "+(sIdx+1)+".º intento" : "Empezar la serie"}</button>
       <button class="btn ghost pill" data-act="gdBack">‹ Atrás: corregir ${g.fase === "siguiente" ? "el ejercicio anterior" : "la serie anterior"}</button></div>`;
   }
   if(sIdx >= plan.length){ g.idx++; g.cur = null; gdSave(); return vGuiado(); }
+  if(pendiente) return `<div class="gd card"><h2 class="gd-title">${esc(ejName(r.ej))}</h2>${intentoHtml(r, key, draft, sIdx)}<button class="gd-cta" disabled>Elige tu intento para continuar</button>${g.idx > 0 || draft.some(s => s.hecho) ? `<button class="btn ghost pill" data-act="gdBack">‹ Atrás: corregir el intento anterior</button>` : ""}</div>`;
   const gr = plan[sIdx]; const conCarga = requiereKilos(r, gr);
-  const sg = conCarga ? suggestion(u, r.ej, gr) : null;
+  const kpPlan = conCarga ? kgPlanSerie(r, gr, sIdx, draft) : null;
+  const sg = conCarga ? (kpPlan ?? suggestion(u, r.ej, gr)) : null;
   const prev = sIdx > 0 ? draft[sIdx-1] : null;
   if(!g.cur || g.cur.key !== key || g.cur.i !== sIdx) g.cur = {key, i:sIdx, peso: conCarga ? (proximaCarga?.kg ?? "") : "", reps: numOrNull(draft[sIdx].reps) ?? (+gr.reps || "")};
   const e = S.ejercicios[r.ej]; const manc = esMancuerna(r.ej); const tmp = esTiempo(r, gr); const uni = unidadDe(r, gr); const barra = conCarga && !tmp && esBarra(r.ej);
@@ -3220,14 +3321,14 @@ function vGuiado(){
     <div class="row between"><span class="gd-kicker">Ejercicio ${g.idx+1} de ${main.length}</span><span class="small muted">${fmtMin((Date.now()-g.ini)/60000)}</span></div>
     <div class="gd-prog"><span style="width:${Math.round((g.idx + hechas/Math.max(1,plan.length))/Math.max(1,main.length)*100)}%"></span></div>
     <h2 class="gd-title">${esc(ejName(r.ej))}</h2>
-    <div class="row"><span class="pillchip acc">Serie ${sIdx+1} de ${plan.length}</span>${repsPlan(r, gr) ? `<span class="pillchip">${esc(fmtKg(repsPlan(r, gr)))} ${uLbl(uni)}</span>` : ""}${intens && !tmp ? `<span class="pillchip" title="Objetivo que puso tu coach">Objetivo ${esc(intens)}</span>` : ""}${gr.ty ? `<span class="pillchip">${esc(gr.ty)}</span>` : ""}${r.tempo ? `<span class="pillchip">Tempo ${esc(r.tempo)}</span>` : ""}</div>
+    <div class="row"><span class="pillchip acc">${esIntentos(r) ? "Intento" : esAprox(r) ? "Aproximación" : "Serie"} ${sIdx+1} de ${plan.length}</span>${esIntentos(r) && draft[sIdx]?.eleccion ? `<span class="pillchip">${esc(OP_LBL[draft[sIdx].eleccion.op])}</span>` : ""}${repsPlan(r, gr) ? `<span class="pillchip">${esc(fmtKg(repsPlan(r, gr)))} ${uLbl(uni)}</span>` : ""}${intens && !tmp ? `<span class="pillchip" title="Objetivo que puso tu coach">Objetivo ${esc(intens)}</span>` : ""}${gr.ty ? `<span class="pillchip">${esc(gr.ty)}</span>` : ""}${r.tempo ? `<span class="pillchip">Tempo ${esc(r.tempo)}</span>` : ""}</div>
     ${r.nota ? `<div class="small" style="font-style:italic">${esc(r.nota)}</div>` : ""}
     ${conCarga && nv(u) && sIdx === 0 && !hechas && pideAprox(r, gr) ? `<div class="gd-aviso">${AVISO_APROX}</div>` : ""}
     ${conCarga && !tmp && nv(u) ? (() => { const mm = mejorMarca(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
       const b = (v, txt) => `<button class="btn sm ${numOrNull(g.cur.peso) === v ? "" : "ghost"} pill" data-act="gdUsar" data-v="${v}">${txt}</button>`;
       return `<div class="gd-carga">
         ${mm ? `<div><span class="small muted">Tu última mejor marca fue de</span><b>${fmtKg(mm.peso)}${kgU} × ${esc(mm.reps)}</b><span class="small muted">${fmtDate(mm.fecha)}${mm.rpe != null ? " · RPE "+fmtNum(mm.rpe) : ""}</span>${b(mm.peso, "Usar "+fmtKg(mm.peso))}</div>` : `<div><span class="small muted">Tu mejor marca</span><b>Aún no hay</b><span class="small muted">Hoy marcas la primera</span></div>`}
-        ${sg ? `<div class="sg"><span class="small muted">Sugerencia de tu coach</span><b>${fmtKg(sg)}${kgU}</b><span class="small muted">según tu historial</span>${b(sg, "Usar "+fmtKg(sg))}</div>` : ""}
+        ${sg ? `<div class="sg"><span class="small muted">Sugerencia de tu coach</span><b>${fmtKg(sg)}${kgU}</b><span class="small muted">${kpPlan ? (esIntentos(r) ? "intento elegido" : "planificado para hoy") : "según tu historial"}</span>${b(sg, "Usar "+fmtKg(sg))}</div>` : ""}
       </div>`; })() : ""}
     ${conCarga && !tmp && !nv(u) ? (() => { const ult = ultimoPeso(u, r.ej, key); const kgU = manc ? " kg c/u" : " kg";
       const b = (v, txt) => `<button class="btn sm ${numOrNull(g.cur.peso) === v ? "" : "ghost"} pill" data-act="gdUsar" data-v="${v}">${txt}</button>`;
@@ -3436,7 +3537,7 @@ async function gdGuardarSerie(x, rpe){ const {c, g, r, key} = x;
     const conCarga = requiereKilos(r, planDe(r)[i]);
     if(conCarga && !kilosValidos(g.cur.peso)) return toast("Ingresa los kilos de esta serie.",true);
     const tmp = esTiempo(r, planDe(r)[i]);
-    draft[i] = {peso: conCarga ? String(g.cur.peso) : "", reps: String(g.cur.reps ?? ""), rpe: tmp ? "" : rpe, hecho: true};
+    draft[i] = {...draft[i], peso: conCarga ? String(g.cur.peso) : "", reps: String(g.cur.reps ?? ""), rpe: tmp ? "" : rpe, hecho: true};
     const total = planDe(r).length; const quedan = draft.slice(0, total).some(s => !s.hecho);
     const desc = +r.descanso || (tmp ? 60 : S.ejercicios[r.ej]?.lift ? 180 : 120);
     if(quedan){ g.fase = "descanso"; g.restEnd = Date.now() + desc*1000; g.rang = false; g.cur = null; g.rpe = null; } else gdIrSiguiente(c, g);
@@ -3477,7 +3578,16 @@ Object.assign(ACT, {
     const bi = (p?.bloques||[]).findIndex(b => b.id === bid); if(bi >= 0) S.av = {...(S.av||{}), b:bi, w:+w, d:+d, uid:viewUid()};
     S.tab = "entrenar"; S.avQ = false; S.modo = "guiado"; S.modoElegido = true; render(); window.scrollTo(0,0); },
   salir: async () => { try{ await window.__sb?.auth.signOut(); }catch(e){} location.reload(); },
-  gdGo: () => { const g = S.gd; if(g.fase === "siguiente") g.idx++; g.fase = "serie"; g.cur = null; gdSave(); render(); window.scrollTo(0,0); },
+  intValido: async d => { const u = viewUid(); const {r} = filaDe(u, d.k); if(!r) return; const draft = draftDe(d.k, r, S.reg[u]?.entradas || {}); const s = draft[+d.i]; if(!s) return;
+    s.valido = d.v === "1"; S.intConf = null; render(); await saveEntry(d.k, r.ej, true); },
+  intElegir: d => { const u = viewUid(); const {r} = filaDe(u, d.k); if(!r) return; const draft = draftDe(d.k, r, S.reg[u]?.entradas || {}); const rec = recIntento(draft[+d.i-1]);
+    if(!rec) return toast("Primero indica si el intento anterior fue válido.", true);
+    if(d.op === rec) return elegirIntento(d.k, +d.i, d.op);
+    S.intConf = {key:d.k, i:+d.i, op:d.op}; render(); },
+  intConfirmar: d => elegirIntento(d.k, +d.i, d.op),
+  intCancelar: () => { S.intConf = null; render(); },
+  gdGo: () => { const g = S.gd; if(g.fase === "descanso"){ const x = gdCur(); if(x?.r){ const dr = draftDe(x.key, x.r, x.c.ent); const si = dr.findIndex(s => !s.hecho); if(intentoPendiente(x.r, dr, si)) return toast("Elige tu próximo intento antes de seguir.", true); } }
+    if(g.fase === "siguiente") g.idx++; g.fase = "serie"; g.cur = null; gdSave(); render(); window.scrollTo(0,0); },
   gdSkip: () => { const c = gdCtx(); if(!c) return; gdIrSiguiente(c, S.gd); if(S.gd.fase === "siguiente"){ S.gd.idx++; S.gd.fase = "serie"; } gdSave(); render(); window.scrollTo(0,0); },
   gdBack: () => { const g = S.gd; if(g.fase === "cierre"){ g.idx = Math.max(0, g.idx - 1); g.fase = "serie"; }
     else { const x = gdCur(); const draft = x?.r ? draftDe(x.key, x.r, x.c.ent) : []; const last = draft.map(s => s.hecho).lastIndexOf(true);
@@ -3550,7 +3660,7 @@ function mejorSerie(u, filtro, keyHoy){
   let best = null;
   for(const [k,e] of Object.entries(S.reg[u]?.entradas || {})){
     if(k === keyHoy || !e?.ej || !filtro(e)) continue;
-    (e.sets||[]).forEach(s => { if(s.hecho === false) return; const p = numOrNull(s.peso), r = numOrNull(s.reps); if(!p || !r) return;
+    (e.sets||[]).forEach(s => { if(s.hecho === false || s.valido === false) return; const p = numOrNull(s.peso), r = numOrNull(s.reps); if(!p || !r) return;
       const rpe = numOrNull(s.rpe); const v = e1rm(p, r, rpe ?? 10);
       if(!best || v > best.e1 || (v === best.e1 && (e.fecha||"") > best.fecha)) best = {peso:p, reps:r, rpe, fecha:e.fecha || "", e1:v, ej:e.ej}; });
   }
@@ -3558,7 +3668,7 @@ function mejorSerie(u, filtro, keyHoy){
 }
 const mejorMarca = (u, ej, keyHoy) => mejorSerie(u, e => e.ej === ej, keyHoy);
 const mejorLift = (u, L) => mejorSerie(u, e => S.ejercicios[e.ej]?.lift === L);
-function pideAprox(r, gr){ return !!r?.ej && !esTiempo(r, gr) && secOf(r) === "principal" && (!!S.ejercicios[r.ej]?.lift || esBarra(r.ej)); }
+function pideAprox(r, gr){ return !esAprox(r) && !esIntentos(r) && !!r?.ej && !esTiempo(r, gr) && secOf(r) === "principal" && (!!S.ejercicios[r.ej]?.lift || esBarra(r.ej)); }
 const AVISO_APROX = "Recuerda realizar tus series de aproximación antes de comenzar con las series de trabajo.";
 
 /* ----- 5. Mensajes motivacionales y educativos ----- */
