@@ -807,7 +807,7 @@ const GENERAL = [["fat","¿Qué tan cansado/a te sientes?",["Muy fresco/a","Fres
   ["rec","¿Qué tan recuperado/a te sientes?",["Totalmente","Bien, con algo de fatiga","Medianamente","Mal recuperado/a","Muy mal recuperado/a"]],
   ["mot","¿Cuántas ganas tienes de entrenar?",["Muchas","Con ganas","Me da lo mismo","Pocas","Ninguna"]],
   ["sue","¿Cómo dormiste esta semana?",["Excelente","Bien","Regular","Mal","Muy mal"]]];
-function relW(b){ const n = b?.semanas?.length || 1; if(b?.lib === "auto") return b.inicio ? clamp(Math.floor(daysBetween(b.inicio, TODAY)/7)+1, 1, n) : 1; if(b?.lib === "manual") return clamp(+b.libN || 1, 1, n); return n; }
+function relW(b){ const n = b?.semanas?.length || 1; if(b?.lib === "auto") return clamp(currentWeekIdx(b)+1, 1, n); if(b?.lib === "manual") return clamp(+b.libN || 1, 1, n); return n; }
 const LIFT_COLOR = {S:"#DA45A4",B:"#A3E850",D:"#F4F1EC"};
 // Tabla RPE (Tuchscherer/RTS): % del 1RM según repeticiones totales posibles (reps + RIR)
 const PCT = [0,100,95.5,92.2,89.2,86.3,83.7,81.1,78.6,76.2,73.9,70.7,68.0,65.3,62.6,59.9];
@@ -889,14 +889,41 @@ function blockCierre(uid, b){ return (uid != null && b?.id) ? ((S.reg[uid]?.cier
 function blockCompleto(uid, b){ const ds = blockDks(b); const reg = S.reg[uid]; return ds.length > 0 && ds.every(dk => diaCumplido(reg, dk)); }
 function blockCerrado(uid, b){ return uid != null && !!b && (!!blockCierre(uid, b) || blockCompleto(uid, b)); }
 function blockPendientes(uid, b){ const reg = S.reg[uid]; return blockDks(b).filter(dk => !diaCumplido(reg, dk)); }
+// Sin fechas: el bloque vigente es el último que el alumno empezó (o cerró); si ya lo terminó o lo cerró, el siguiente.
+// La fecha de inicio del bloque es solo un orden de la coach: nunca decide qué ve el alumno (cada uno va a su ritmo).
 function activeBlockIdx(p, uid){
-  const bl = p?.bloques || []; let idx = 0; bl.forEach((b,i) => { if(b.inicio && b.inicio <= TODAY) idx = i; });
+  const bl = p?.bloques || []; let idx = 0;
   if(uid === undefined) uid = progUid(p);
-  if(uid != null) while(idx < bl.length - 1 && blockCerrado(uid, bl[idx])) idx++;
+  if(uid == null) return idx;
+  const reg = S.reg[uid];
+  bl.forEach((b,i) => { if(blockCierre(uid, b) || blockDks(b).some(dk => diaCumplido(reg, dk))) idx = i; });
+  // Pasa al siguiente si lo cerró, lo completó o ya registró su último día (aunque haya saltado alguno)
+  const alFinal = b => { const ds = blockDks(b); return ds.length > 0 && diaCumplido(reg, ds[ds.length-1]); };
+  while(idx < bl.length - 1 && (blockCerrado(uid, bl[idx]) || alFinal(bl[idx]))) idx++;
   return idx;
 }
+// Alumno dueño de un bloque (por referencia; si no, por id en el programa que se está viendo)
+function blockUid(b){
+  if(!b) return null;
+  if(S.draft && S.draftUid && (S.draft.bloques||[]).includes(b)) return S.draftUid;
+  const ks = Object.keys(S.prog||{}); let k = ks.find(k => (S.prog[k]?.bloques||[]).includes(b));
+  if(k != null) return k;
+  const v = viewUid(); if(v != null && (S.prog[v]?.bloques||[]).some(x => x.id === b.id)) return v;
+  if(S.draftUid && (S.draft?.bloques||[]).some(x => x.id === b.id)) return S.draftUid;
+  k = ks.find(k => (S.prog[k]?.bloques||[]).some(x => x.id === b.id)); return k ?? null;
+}
+// Siguiente sesión del alumno en el bloque: la que viene después de la última que registró (continuidad, sin fechas)
+function nextPos(b, uid){
+  if(uid === undefined) uid = blockUid(b);
+  const ws = b?.semanas || []; if(!ws.length) return {w:0, d:0};
+  const reg = uid != null ? S.reg[uid] : null; const ds = [];
+  ws.forEach((s,wi) => (s?.dias||[]).forEach((x,di) => ds.push([wi,di])));
+  if(!ds.length) return {w:0, d:0};
+  let last = -1; if(reg) ds.forEach(([wi,di],j) => { if(diaCumplido(reg, `${b.id}|${wi}|${di}`)) last = j; });
+  const [w,d] = ds[Math.min(last+1, ds.length-1)]; return {w, d};
+}
 // El alumno puede cerrar su bloque desde la última semana; la coach, siempre
-function puedeCerrarAlumno(b){ const n = b?.semanas?.length || 0; return n > 0 && (!b.inicio || currentWeekIdx(b) >= n - 1); }
+function puedeCerrarAlumno(b){ const n = b?.semanas?.length || 0; return n > 0 && currentWeekIdx(b) >= n - 1; }
 async function cerrarBloque(uid, bi, por){
   const p = S.prog[uid]; const b = p?.bloques?.[bi]; if(!b) return false;
   const reg = S.reg[uid] || {}; const conv = {...(reg.convalidados||{})}; const pend = blockPendientes(uid, b);
@@ -916,7 +943,7 @@ async function reabrirBloque(uid, bi){
   if(ok){ S.av = null; S.rv = null; }
   return ok;
 }
-function currentWeekIdx(b){ if(!b?.inicio) return 0; return clamp(Math.floor(daysBetween(b.inicio, TODAY)/7), 0, (b.semanas?.length||1)-1); }
+function currentWeekIdx(b, uid){ if(!b) return 0; return clamp(nextPos(b, uid).w, 0, (b.semanas?.length||1)-1); }
 // RPE planificado por serie de una fila (para estimar el e1RM cuando no se anotó el RPE real)
 function planRpes(uid, e, rid){
   const b = (S.prog[uid]?.bloques||[]).find(x => x.id === e.b);
@@ -1379,7 +1406,7 @@ function eqProgramacion(id){
   const p = S.prog[id]; const bl = p?.bloques || []; const ai = activeBlockIdx(p);
   const lista = bl.map((b,i) => ({b, i})).reverse().map(({b,i}) => {
     const fin = bloqueFin(b); const cierre = blockCierre(id, b);
-    const estado = i === ai ? "Vigente" : cierre ? "Cerrado" : !b.inicio ? "Sin fecha" : (b.inicio > TODAY && i > ai) ? "Próxima" : "Anterior";
+    const estado = i === ai ? "Vigente" : cierre ? "Cerrado" : i > ai ? "Próxima" : "Anterior";
     const pend = i === ai && bl[i+1] && !blockCompleto(id, b) ? blockPendientes(id, b).length : 0;
     const conf = S.eqCierreConf === id+"|"+i;
     const accCierre = cierre ? `<button class="btn sm ghost" data-act="eqReabrir" data-id="${esc(id)}" data-i="${i}" title="Borra solo las convalidaciones; los registros reales se mantienen">Reabrir</button>`
@@ -1979,7 +2006,7 @@ function vProgramar(){
       <label class="f" style="flex:2;min-width:200px">Nota del objetivo (opcional)<input type="text" value="${esc(b.objetivo)}" data-bind="${bp}.objetivo" placeholder="Ej: volumen alto en sentadilla con pausa"></label>
       <label class="f">Inicio<input type="date" value="${esc(b.inicio)}" data-bind="${bp}.inicio"></label>
       <label class="f">Semanas<input type="number" min="1" max="16" value="${b.semanas.length}" data-change="weeks"></label>
-      <label class="f">Qué semanas ve el alumno<select data-bind="${bp}.lib"><option value="">Todas desde el día 1</option><option value="auto" ${b.lib==="auto"?"selected":""}>Una nueva cada lunes</option><option value="manual" ${b.lib==="manual"?"selected":""}>Las libero yo</option></select></label>
+      <label class="f">Qué semanas ve el alumno<select data-bind="${bp}.lib"><option value="">Todas desde el día 1</option><option value="auto" ${b.lib==="auto"?"selected":""}>Hasta la semana en que va</option><option value="manual" ${b.lib==="manual"?"selected":""}>Las libero yo</option></select></label>
       ${b.lib==="manual" ? `<label class="f">Liberadas<input type="number" min="1" max="${b.semanas.length}" value="${esc(b.libN||1)}" data-bind="${bp}.libN" data-num></label>` : ""}
     </div>
     <div class="f" style="font-size:.82rem;color:var(--muted);font-weight:600">Objetivos del bloque <span style="font-weight:400">· cada nivel muestra solo lo que corresponde al anterior; Enfoque es libre</span></div>
@@ -2037,7 +2064,7 @@ function pickerSel(p, sel, kind){
   const b = p.bloques[sel.b];
   return `<div class="row">
     <label class="f">Bloque<select data-change="${kind}" data-k="b">${p.bloques.map((x,i) => `<option value="${i}" ${i===sel.b?"selected":""}>${esc(x.nombre)}</option>`).join("")}</select></label>
-    <label class="f">Semana<select data-change="${kind}" data-k="w">${b.semanas.slice(0, kind==="av" ? relW(b) : b.semanas.length).map((x,i) => `<option value="${i}" ${i===sel.w?"selected":""}>Semana ${i+1}${b.inicio?" · "+fmtDate(addDays(b.inicio,i*7)):""}${x.micro?" · "+esc(x.micro):""}</option>`).join("")}</select></label>
+    <label class="f">Semana<select data-change="${kind}" data-k="w">${b.semanas.slice(0, kind==="av" ? relW(b) : b.semanas.length).map((x,i) => `<option value="${i}" ${i===sel.w?"selected":""}>Semana ${i+1}${kind!=="av" && b.inicio?" · "+fmtDate(addDays(b.inicio,i*7)):""}${x.micro?" · "+esc(x.micro):""}</option>`).join("")}</select></label>
   </div>
   <div class="chips">${(b.semanas[sel.w]?.dias||[]).map((d,i) => `<button class="chip chipbtn" data-act="${kind}Day" data-i="${i}" aria-pressed="${i===sel.d}">${esc(d.nombre||"Día "+(i+1))}</button>`).join("")}</div>`;
 }
@@ -2414,7 +2441,7 @@ function cierreCard(u, p, bi){
 function vEntrenar(){
   const u = viewUid(); const p = S.prog[u];
   if(!p?.bloques?.length) return `<div class="card"><h2>Tu programa está en camino</h2><p class="muted">Cuando tu coach publique tu primer bloque aparecerá aquí.</p></div>`;
-  if(!S.av || S.av.uid !== u){ S.av = {...initSel(p,null), uid:u}; const b0 = p.bloques[S.av.b]; const done = new Set(entries(u).filter(e => e.b===b0.id && e.w===S.av.w).map(e => e.d)); const nd = (b0.semanas[S.av.w]?.dias||[]).findIndex((d,i) => !done.has(i)); S.av.d = nd < 0 ? 0 : nd; }
+  if(!S.av || S.av.uid !== u){ S.av = {...initSel(p,null), uid:u}; const np = nextPos(p.bloques[S.av.b], u); S.av.w = np.w; S.av.d = np.d; }
   else S.av = {...initSel(p,S.av), uid:u};
   if(S.av.w > relW(p.bloques[S.av.b]) - 1){ S.av.w = relW(p.bloques[S.av.b]) - 1; S.av.d = 0; }
   const sel = S.av; const b = p.bloques[sel.b]; const dias = b.semanas[sel.w]?.dias || []; const day = dias[sel.d];
